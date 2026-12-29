@@ -39,7 +39,7 @@ Businesses often prepare invoices, certificates, and similar documents by hand o
 | Area | Technology | Status |
 | --- | --- | --- |
 | Backend | Java 27, Spring Boot 4.2.1, Maven | Project initialized |
-| Persistence | Spring Data JPA, MySQL | MySQL configuration and template entity implemented; database integration not verified |
+| Persistence | Spring Data JPA, MySQL | Template CRUD manually verified against MySQL |
 | Rendering | Thymeleaf, Flying Saucer / OpenPDF | Planned; dependencies and flow not implemented |
 | Messaging and storage | RabbitMQ, MinIO | Planned |
 | Security | Spring Security, JWT | Spring Security dependency present; JWT flow planned |
@@ -74,7 +74,7 @@ docs/design.md  # initial system design
 
 ## Database overview
 
-MySQL database `document_generation` is configured in `src/main/resources/application.properties`; Hibernate schema update is enabled. The first entity is `DocTemplate`: unique name, enum type, HTML, CSS, sample JSON text, and creation/update timestamps. Additional entities such as generated-document jobs and user accounts are **planned**. No repository or database integration behavior is implemented yet.
+MySQL database `document_generation` is configured in `src/main/resources/application.properties`; Hibernate schema update is enabled. The `doc_templates` table stores `DocTemplate` records: unique name, enum type, HTML, CSS, sample JSON text, and creation/update timestamps. Template CRUD was manually verified against MySQL; the final verified table record count was **1**. Additional entities such as generated-document jobs and user accounts are **planned**.
 
 ## API overview
 
@@ -84,11 +84,11 @@ Template management is implemented at `/api/templates`. Requests and responses u
 | --- | --- |
 | `POST /api/templates` | Creates a template; `201 Created` with response body and `Location` header |
 | `GET /api/templates` | Lists templates; `200 OK` |
-| `GET /api/templates/{id}` | Returns a template; `200 OK`, or `404 Not Found` |
-| `PUT /api/templates/{id}` | Replaces template fields; `200 OK`, `404 Not Found`, or `409 Conflict` for a duplicate name |
-| `DELETE /api/templates/{id}` | Deletes a template; `204 No Content`, or `404 Not Found` |
+| `GET /api/templates/{id}` | Returns a template; `200 OK` |
+| `PUT /api/templates/{id}` | Replaces template fields; `200 OK` |
+| `DELETE /api/templates/{id}` | Deletes a template; `204 No Content` |
 
-Invalid request fields return `400 Bad Request`; duplicate names return `409 Conflict`. The template routes are currently public while JWT authentication remains planned. PDF generation and generated-document endpoints are not implemented. Additional initial design proposals are in [docs/design.md](docs/design.md).
+Postman verification also confirmed duplicate template name returns `409 Conflict` and an empty template name returns `400 Bad Request`. `sampleData` is validated as a JSON object. The template routes are currently public while JWT authentication remains planned. PDF generation and generated-document endpoints are not implemented. Additional initial design proposals are in [docs/design.md](docs/design.md).
 
 ## Local setup
 
@@ -107,7 +107,7 @@ With MySQL available and `DB_PASSWORD` set, run `./mvnw.cmd spring-boot:run` on 
 
 ## Testing
 
-Run `./mvnw.cmd test` on Windows or `./mvnw test` on Unix-like systems. Service and DTO-validation unit tests are present. The focused unit suite completed with **8 tests passing** on Java 27.0.1.1. `clean compile` completed with **BUILD SUCCESS**. The full `clean test` run could not complete because the existing Spring context test received MySQL `Access denied for user 'root'@'localhost'`; database integration has not passed. PDF generation tests are not applicable yet.
+Run `./mvnw.cmd clean test` on Windows or `./mvnw clean test` on Unix-like systems. The automated test suite completed with **9 passed, 0 failures, 0 errors**. `./mvnw.cmd clean compile` completed with **BUILD SUCCESS**. Template CRUD behavior was also tested manually in Postman and verified against MySQL. The final verified `doc_templates` record count was **1**. These checks do not cover PDF generation, which is still planned.
 
 ## Docker and CI/CD
 
@@ -126,6 +126,8 @@ Docker Compose, a container image, GitHub Actions, and Jenkins pipelines are **p
 - [x] Project documentation created (`README.md`, `DAILY_LOG.md`, `AI_LOG.md`, and `docs/design.md`).
 - [x] Local `clean compile` completed successfully with Java 27.0.1.1 and Maven 3.10.2.
 - [x] Template repository, service, DTO validation, CRUD API, and global error handling.
+- [x] Template CRUD manually verified in Postman and MySQL (`document_generation.doc_templates`; final record count: 1).
+- [x] Automated tests: 9 passed, 0 failures, 0 errors; Maven compilation: BUILD SUCCESS.
 - [ ] React/TypeScript frontend.
 - [ ] HTML/CSS rendering and PDF generation.
 - [ ] RabbitMQ processing and MinIO storage.
@@ -133,3 +135,5 @@ Docker Compose, a container image, GitHub Actions, and Jenkins pipelines are **p
 - [ ] Docker Compose and CI/CD.
 - [ ] AWS deployment and verification.
 - [ ] GitHub repository initialization and push.
+
+Latest recorded Git commit: `706f1c7`.
