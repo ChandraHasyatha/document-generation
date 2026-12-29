@@ -1,0 +1,52 @@
+package com.growfin.document_generation.exception;
+
+import java.time.Instant;
+import java.util.Map;
+import java.util.stream.Collectors;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+
+    @ExceptionHandler(TemplateNotFoundException.class)
+    public ResponseEntity<ApiError> handleNotFound(TemplateNotFoundException exception) {
+        return response(HttpStatus.NOT_FOUND, exception.getMessage(), Map.of());
+    }
+
+    @ExceptionHandler(DuplicateTemplateNameException.class)
+    public ResponseEntity<ApiError> handleDuplicateName(DuplicateTemplateNameException exception) {
+        return response(HttpStatus.CONFLICT, exception.getMessage(), Map.of());
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ApiError> handleValidation(MethodArgumentNotValidException exception) {
+        Map<String, String> fieldErrors = exception.getBindingResult().getFieldErrors().stream()
+                .collect(Collectors.toMap(FieldError::getField, error -> {
+                    String message = error.getDefaultMessage();
+                    return message == null ? "Invalid value" : message;
+                }, (first, second) -> first));
+        return response(HttpStatus.BAD_REQUEST, "Request validation failed", fieldErrors);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiError> handleUnreadableRequest(HttpMessageNotReadableException exception) {
+        return response(HttpStatus.BAD_REQUEST, "Request body is malformed or contains an unsupported value", Map.of());
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiError> handleDataIntegrityViolation(DataIntegrityViolationException exception) {
+        return response(HttpStatus.CONFLICT, "The request conflicts with existing template data", Map.of());
+    }
+
+    private ResponseEntity<ApiError> response(HttpStatus status, String message, Map<String, String> fieldErrors) {
+        ApiError body = new ApiError(Instant.now(), status.value(), status.getReasonPhrase(), message, fieldErrors);
+        return ResponseEntity.status(status).body(body);
+    }
+}

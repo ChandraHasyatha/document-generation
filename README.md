@@ -19,7 +19,7 @@ Businesses often prepare invoices, certificates, and similar documents by hand o
 ### Functional
 
 - **In progress:** Define invoice and certificate template types and persist template content.
-- **Planned:** Create, read, update, and delete templates through an API and UI.
+- **Implemented:** Create, list, read by ID, update, and delete templates through REST endpoints.
 - **Planned:** Preview templates and validate their sample data.
 - **Planned:** Generate PDFs from a template and request data.
 - **Planned:** Store and retrieve generated PDFs using MinIO.
@@ -50,20 +50,20 @@ Businesses often prepare invoices, certificates, and similar documents by hand o
 
 The intended architecture has a React client calling a Spring Boot REST API. The API validates requests and delegates template and generation work to services. Spring Data JPA persists template metadata and content in MySQL. A PDF rendering component will combine template HTML/CSS with input data. For asynchronous generation, the API will publish a job to RabbitMQ; a worker will render the PDF and store it in MinIO. Authentication and authorization will protect the API.
 
-**Implemented today:** the Spring Boot Maven project, package skeleton, MySQL properties, `DocTemplate` entity, and `TemplateType` enum. The frontend, API operations, rendering, queue, object storage, and JWT workflow remain planned.
+**Implemented today:** the Spring Boot Maven project, package skeleton, MySQL properties, `DocTemplate` entity, `TemplateType` enum, and template CRUD REST API. The frontend, PDF rendering, queue, object storage, and JWT workflow remain planned.
 
 ## Folder structure
 
 ```text
 src/main/java/com/growfin/document_generation/
   config/       # application configuration (planned)
-  controller/   # REST endpoints (planned)
-  dto/          # API request/response models (planned)
+  controller/   # REST endpoints; template CRUD implemented
+  dto/          # API request/response models and JSON sample validation
   entity/       # JPA entities; DocTemplate and TemplateType implemented
-  exception/    # exception handling (planned)
+  exception/    # API error responses and global exception handling
   integration/  # external integrations (planned)
-  repository/   # persistence interfaces (planned)
-  service/      # application and domain logic (planned)
+  repository/   # Spring Data JPA repositories; DocTemplateRepository implemented
+  service/      # template service interface and implementation
 src/main/resources/
   application.properties
   static/       # Spring static assets (currently empty)
@@ -78,7 +78,17 @@ MySQL database `document_generation` is configured in `src/main/resources/applic
 
 ## API overview
 
-No application endpoints are implemented yet. Initial proposed contracts are documented in [docs/design.md](docs/design.md). Planned API areas include template management, PDF generation, generated-document status/download, and authentication.
+Template management is implemented at `/api/templates`. Requests and responses use DTOs; template names must be unique, type must be `INVOICE` or `CERTIFICATE`, HTML and sample data are required, CSS may be an empty string, and sample data must be a JSON object.
+
+| Method and path | Result |
+| --- | --- |
+| `POST /api/templates` | Creates a template; `201 Created` with response body and `Location` header |
+| `GET /api/templates` | Lists templates; `200 OK` |
+| `GET /api/templates/{id}` | Returns a template; `200 OK`, or `404 Not Found` |
+| `PUT /api/templates/{id}` | Replaces template fields; `200 OK`, `404 Not Found`, or `409 Conflict` for a duplicate name |
+| `DELETE /api/templates/{id}` | Deletes a template; `204 No Content`, or `404 Not Found` |
+
+Invalid request fields return `400 Bad Request`; duplicate names return `409 Conflict`. The template routes are currently public while JWT authentication remains planned. PDF generation and generated-document endpoints are not implemented. Additional initial design proposals are in [docs/design.md](docs/design.md).
 
 ## Local setup
 
@@ -97,7 +107,7 @@ With MySQL available and `DB_PASSWORD` set, run `./mvnw.cmd spring-boot:run` on 
 
 ## Testing
 
-Run `./mvnw.cmd test` on Windows or `./mvnw test` on Unix-like systems. The project contains a Spring Boot application test; entity-specific tests and database integration tests are **planned**. The local `clean compile` command was verified with Java 27.0.1.1 and Maven 3.10.2 and completed with **BUILD SUCCESS**. This compile result does not verify database integration or PDF generation.
+Run `./mvnw.cmd test` on Windows or `./mvnw test` on Unix-like systems. Service and DTO-validation unit tests are present. The focused unit suite completed with **8 tests passing** on Java 27.0.1.1. `clean compile` completed with **BUILD SUCCESS**. The full `clean test` run could not complete because the existing Spring context test received MySQL `Access denied for user 'root'@'localhost'`; database integration has not passed. PDF generation tests are not applicable yet.
 
 ## Docker and CI/CD
 
@@ -115,7 +125,7 @@ Docker Compose, a container image, GitHub Actions, and Jenkins pipelines are **p
 - [x] `DocTemplate` entity and `TemplateType` enum implemented.
 - [x] Project documentation created (`README.md`, `DAILY_LOG.md`, `AI_LOG.md`, and `docs/design.md`).
 - [x] Local `clean compile` completed successfully with Java 27.0.1.1 and Maven 3.10.2.
-- [ ] Template repository, service, and API.
+- [x] Template repository, service, DTO validation, CRUD API, and global error handling.
 - [ ] React/TypeScript frontend.
 - [ ] HTML/CSS rendering and PDF generation.
 - [ ] RabbitMQ processing and MinIO storage.
