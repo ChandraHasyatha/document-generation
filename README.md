@@ -48,7 +48,7 @@ Businesses often prepare invoices, certificates, and similar documents by hand o
 
 ## Architecture overview
 
-The intended architecture has a React client calling a Spring Boot REST API. Spring Data JPA persists template content and document request state in MySQL. The synchronous PDF endpoint uses a Mustache-style `TemplateRenderer`, then the separate Flying Saucer/OpenPDF `PdfRenderer`, and returns PDF bytes directly. The asynchronous worker consumes RabbitMQ job messages, claims a persisted document with a short conditional status update, loads its template and original JSON data, renders outside a database transaction, counts pages from PDF bytes with OpenPDF, stores the file through `DocumentStorage`, and marks the row `READY`. The default `seaweedfs` profile uses the S3-compatible gateway; an explicit `local-storage` profile uses the local filesystem adapter. Both implement upload, read, and delete through the same interface. RabbitMQ retries and dead-letter routing remain in place. The synchronous PDF endpoint is unchanged. JWT protection remains planned. Live SeaweedFS upload verification remains pending.
+The intended architecture has a React client calling a Spring Boot REST API. Spring Data JPA persists template content and document request state in MySQL. The synchronous PDF endpoint uses a Mustache-style `TemplateRenderer`, then the separate Flying Saucer/OpenPDF `PdfRenderer`, and returns PDF bytes directly. The asynchronous worker consumes RabbitMQ job messages, claims a persisted document with a short conditional status update, loads its template and original JSON data, renders outside a database transaction, counts pages from PDF bytes with OpenPDF, stores the file through `DocumentStorage`, and marks the row `READY`. The default `seaweedfs` profile uses the S3-compatible gateway; an explicit `local-storage` profile uses the local filesystem adapter. Both implement upload, read, and delete through the same interface. RabbitMQ retries and dead-letter routing remain in place. The synchronous PDF endpoint is unchanged. JWT protection remains planned. A live SeaweedFS test verified upload, byte-identical download, delete, and post-delete 404 behavior.
 
 **Implemented today:** the Spring Boot Maven project, template and document entities/repositories, template CRUD API, synchronous PDF generation, document creation API, RabbitMQ topology/producer/consumer, and asynchronous PDF worker. The worker uses Mustache rendering, Flying Saucer/OpenPDF rendering and page counting, and `DocumentStorage`. The default SeaweedFS S3 adapter supports upload/read/delete and bucket provisioning; local filesystem storage is selectable with the `local-storage` profile. A live SeaweedFS test verified bucket access, a generated PDF upload, PDF metadata, byte-identical download, deletion, and a 404 read after deletion. Failed processing marks a document `FAILED` and propagates the error into the existing bounded retry/dead-letter handling. The frontend and JWT workflow remain planned.
 
@@ -89,8 +89,39 @@ Template management is implemented at `/api/templates`. Requests and responses u
 | `DELETE /api/templates/{id}` | Deletes a template; `204 No Content` |
 | `POST /api/templates/{id}/pdf` | Renders the stored template with a JSON object request body and returns `application/pdf` |
 | `POST /api/documents` | Accepts `{ "templateId": 1, "data": { ... } }`, persists a `QUEUED` document, and publishes a job; `202 Accepted` with document ID and status |
+| `GET /api/documents` | Returns paginated document history, newest first; supports `page`, `size`, `status`, and `templateId`; `200 OK` |
 
-The document creation endpoint requires a positive `templateId` and a non-empty JSON object in `data`. It returns `404 Not Found` when the template does not exist. On a reported RabbitMQ publish failure, the persisted row is changed to `FAILED` with an error and finish time, and the API returns `503 Service Unavailable`. The worker reads the database document ID from message metadata, atomically claims only `QUEUED` or retryable `FAILED` rows, and skips duplicate deliveries for rows already `RENDERING` or `READY`. It marks processing failures `FAILED` and rethrows them so RabbitMQ's bounded retry/dead-letter path applies. Generated files use a deterministic `documents/{id}.pdf` key, so retries replace the same file rather than creating a second key. The configured local directory is `DOCUMENT_STORAGE_DIRECTORY` (default `./storage`); no SeaweedFS API call has been implemented or verified. Page count is read from generated PDF bytes with OpenPDF. The synchronous PDF endpoint remains unchanged. Template routes are public; other routes, including `/api/documents`, follow the existing authenticated security policy. Database transactions cover only claim and status updates, not rendering or storage. MySQL and RabbitMQ do not share an atomic transaction; there is no transactional outbox or broker-confirmed exactly-once delivery. Additional initial design proposals are in [docs/design.md](docs/design.md).
+The document creation endpoint requires a positive `templateId` and a non-empty JSON object in `data`. It returns `404 Not Found` when the template does not exist. On a reported RabbitMQ publish failure, the persisted row is changed to `FAILED` with an error and finish time, and the API returns `503 Service Unavailable`. The worker reads the database document ID from message metadata, atomically claims only `QUEUED` or retryable `FAILED` rows, and skips duplicate deliveries for rows already `RENDERING` or `READY`. It marks processing failures `FAILED` and rethrows them so RabbitMQ's bounded retry/dead-letter path applies. Generated files use a deterministic `documents/{id}.pdf` key, so retries replace the same file rather than creating a second key. The default storage adapter is SeaweedFS S3-compatible storage; `local-storage` remains available as an explicit profile. Page count is read from generated PDF bytes with OpenPDF. The synchronous PDF endpoint remains unchanged. Template routes are public; other routes, including `/api/documents`, follow the existing authenticated security policy. Database transactions cover only claim and status updates, not rendering or storage. MySQL and RabbitMQ do not share an atomic transaction; there is no transactional outbox or broker-confirmed exactly-once delivery. Additional initial design proposals are in [docs/design.md](docs/design.md).
+
+### Document history
+
+`GET /api/documents` accepts zero-based pagination (`page` defaults to `0`, `size` defaults to `20`, and `size` must be between `1` and `100`). Optional filters are `status` (`QUEUED`, `RENDERING`, `READY`, or `FAILED`) and positive `templateId`. Results are ordered by `createdAt` descending. Invalid query values return `400 Bad Request`. The endpoint follows the existing authenticated security policy.
+
+```http
+GET /api/documents?page=0&size=10&status=READY&templateId=1
+```
+
+```json
+{
+  "content": [
+    {
+      "id": 42,
+      "templateId": 1,
+      "status": "READY",
+      "fileKey": "documents/42.pdf",
+      "sizeBytes": 18432,
+      "pages": 1,
+      "lastError": null,
+      "createdAt": "2026-12-30T12:15:00",
+      "finishedAt": "2026-12-30T12:15:03"
+    }
+  ],
+  "currentPage": 0,
+  "pageSize": 10,
+  "totalElements": 1,
+  "totalPages": 1
+}
+```
 
 ## Local setup
 
@@ -160,11 +191,12 @@ Docker Compose infrastructure for local RabbitMQ and SeaweedFS is present. A con
 - [x] RabbitMQ producer service and Mockito tests for publishing and failure handling.
 - [x] RabbitMQ consumer delegates document messages to the asynchronous PDF worker; bounded retries and durable dead-letter routing remain configured.
 - [x] Asynchronous worker renders stored template/data, reads the actual PDF page count, stores output through `DocumentStorage`, and updates document status and metadata.
-- [x] Local filesystem storage adapter uses deterministic per-document keys and atomic file replacement; SeaweedFS has not been connected to the application.
+- [x] SeaweedFS is the default S3-compatible storage adapter; the local filesystem adapter remains available with the `local-storage` profile.
 - [x] Document persistence foundation: `Document` entity, `DocumentStatus` lifecycle enum, and `DocumentRepository`. Request data is mapped as a MySQL 8 JSON column; repository persistence and nested JSON round-trip are covered with H2.
 - [x] `POST /api/documents` validates requests and templates, persists a queued document, and publishes one RabbitMQ message; reported publish failures mark the persisted row `FAILED`.
+- [x] `GET /api/documents` returns DTO-based history with pagination, status/template filters, newest-first ordering, and invalid-query responses.
 - [x] Document creation unit, validation, and H2-backed integration tests.
-- [x] Latest full Maven suite: 54 tests, 0 failures, 0 errors, 1 optional integration test skipped; BUILD SUCCESS.
+- [x] Latest full Maven suite: 61 tests, 0 failures, 0 errors, 1 optional integration test skipped; BUILD SUCCESS.
 - [x] Asynchronous worker unit tests cover state transitions, rendering/storage failures, and duplicate deliveries.
 - [x] SeaweedFS S3-compatible storage adapter with mocked upload/read/delete and bucket provisioning tests.
 - [x] Actual SeaweedFS bucket access and PDF upload/read/delete verification via the opt-in integration test.

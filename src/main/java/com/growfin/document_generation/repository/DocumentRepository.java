@@ -4,6 +4,8 @@ import com.growfin.document_generation.entity.Document;
 import com.growfin.document_generation.entity.DocumentStatus;
 import java.time.LocalDateTime;
 import java.util.Optional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -13,6 +15,22 @@ import org.springframework.transaction.annotation.Transactional;
 
 /** Persistence operations for document generation records. */
 public interface DocumentRepository extends JpaRepository<Document, Long> {
+
+    /** Returns document history with optional status and template filters. */
+    @Query(value = """
+            select document from Document document
+             where (:status is null or document.status = :status)
+               and (:templateId is null or document.template.id = :templateId)
+            """,
+            countQuery = """
+            select count(document) from Document document
+             where (:status is null or document.status = :status)
+               and (:templateId is null or document.template.id = :templateId)
+            """)
+    Page<Document> findHistory(
+            @Param("status") DocumentStatus status,
+            @Param("templateId") Long templateId,
+            Pageable pageable);
 
     @EntityGraph(attributePaths = "template")
     Optional<Document> findWithTemplateById(Long id);

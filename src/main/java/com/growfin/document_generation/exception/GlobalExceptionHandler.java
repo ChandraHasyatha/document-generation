@@ -11,6 +11,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -58,6 +59,19 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ApiError> handleUnreadableRequest(HttpMessageNotReadableException exception) {
         return response(HttpStatus.BAD_REQUEST, "Request body is malformed or contains an unsupported value", Map.of());
+    }
+
+    @ExceptionHandler(InvalidDocumentQueryException.class)
+    public ResponseEntity<ApiError> handleInvalidDocumentQuery(InvalidDocumentQueryException exception) {
+        return response(HttpStatus.BAD_REQUEST, exception.getMessage(), Map.of());
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiError> handleInvalidQueryParameter(MethodArgumentTypeMismatchException exception) {
+        String parameter = exception.getName();
+        return response(HttpStatus.BAD_REQUEST,
+                "Invalid value for query parameter '" + parameter + "'",
+                Map.of(parameter, "Value is not valid"));
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
