@@ -42,3 +42,13 @@
 - **Challenges and solutions:** The MinIO registry returned 401 Unauthorized, so the local S3-compatible service was changed to SeaweedFS as requested. Container status and startup were verified by the user in their VS Code PowerShell terminal.
 - **Git commit reference:** None.
 - **Next day's plan:** Integrate the verified local RabbitMQ and SeaweedFS services with their respective application features in later phases.
+
+## Day 5 — 2026-12-30
+
+- **Objectives:** Add RabbitMQ dependencies and connection/topology configuration without changing PDF generation or adding a worker.
+- **Work completed:** Added Spring Boot 4.2.1's RabbitMQ AMQP 0.9 starter. Configured host and port with local defaults and username/password through environment variables. Added a configuration class declaring a durable `document-generation.queue`, durable direct `document-generation.exchange`, and binding with `document-generation.generate`. No publisher, listener, worker, or PDF-flow changes were made.
+- **Files created or modified:** Modified `pom.xml`, `src/main/resources/application.properties`, and `README.md`; added `src/main/java/com/growfin/document_generation/config/RabbitMqConfig.java` and `src/test/java/com/growfin/document_generation/config/RabbitMqConfigTest.java`; updated `DAILY_LOG.md`. Docker Compose and `.env` were not modified.
+- **Testing performed and actual results:** Verified with Java 27.0.1.1: `.\mvnw.cmd clean test` completed with **22 tests passed, 0 failures, 0 errors; BUILD SUCCESS**. The application context connected to MySQL successfully. All 3 RabbitMQ topology configuration tests passed. This verifies configuration bean declarations; RabbitMQ message publishing and consuming have not been implemented or tested.
+- **Challenges and solutions:** An earlier test run failed because the local MySQL credential was rejected. After correcting the local test environment, the full suite passed. No credentials were recorded in this log.
+- **Git commit reference:** None.
+- **Next day's plan:** Add the message publishing/worker phase separately after resolving the MySQL test environment.

@@ -41,16 +41,16 @@ Businesses often prepare invoices, certificates, and similar documents by hand o
 | Backend | Java 27, Spring Boot 4.2.1, Maven | Project initialized |
 | Persistence | Spring Data JPA, MySQL | Template CRUD manually verified against MySQL |
 | Rendering | Mustache-style renderer, Flying Saucer 10.8.0 / OpenPDF | Engine implemented; XHTML and CSS 2.1 based |
-| Messaging and storage | RabbitMQ, SeaweedFS | Local Docker infrastructure configured; application integration planned |
+| Messaging and storage | RabbitMQ, SeaweedFS | RabbitMQ connection and durable topology configured; workers and object-storage integration planned |
 | Security | Spring Security, JWT | Spring Security dependency present; JWT flow planned |
 | Frontend | React, TypeScript, HTML, CSS | Planned |
 | Delivery | Git/GitHub, Docker Compose, GitHub Actions, Jenkins, AWS | Local service Compose config present; application image and CI/CD planned |
 
 ## Architecture overview
 
-The intended architecture has a React client calling a Spring Boot REST API. The API validates requests and delegates template and generation work to services. Spring Data JPA persists template metadata and content in MySQL. The PDF endpoint loads a template, sends HTML/CSS and caller JSON to a Mustache-style `TemplateRenderer`, then passes the rendered XHTML to the separate `PdfRenderer` adapter backed by Flying Saucer and OpenPDF. It returns the PDF bytes directly. Asynchronous generation through RabbitMQ, storage in SeaweedFS, and JWT protection remain planned. SeaweedFS is the current local S3-compatible alternative; MinIO is not part of this setup.
+The intended architecture has a React client calling a Spring Boot REST API. The API validates requests and delegates template and generation work to services. Spring Data JPA persists template metadata and content in MySQL. The PDF endpoint loads a template, sends HTML/CSS and caller JSON to a Mustache-style `TemplateRenderer`, then passes the rendered XHTML to the separate `PdfRenderer` adapter backed by Flying Saucer and OpenPDF. It returns the PDF bytes directly. RabbitMQ connection settings and a durable queue/exchange topology are configured; publishing and worker processing remain planned. Storage in SeaweedFS and JWT protection also remain planned. SeaweedFS is the current local S3-compatible alternative; MinIO is not part of this setup.
 
-**Implemented today:** the Spring Boot Maven project, package skeleton, MySQL properties, `DocTemplate` entity, `TemplateType` enum, template CRUD REST API, Mustache-style template rendering, and synchronous PDF generation. Local Docker Compose infrastructure is configured for RabbitMQ and SeaweedFS. The frontend, queue integration, object storage integration, and JWT workflow remain planned.
+**Implemented today:** the Spring Boot Maven project, package skeleton, MySQL properties, `DocTemplate` entity, `TemplateType` enum, template CRUD REST API, Mustache-style template rendering, synchronous PDF generation, and RabbitMQ connection/topology configuration. Local Docker Compose infrastructure is configured for RabbitMQ and SeaweedFS. The frontend, queue publisher/worker integration, object storage integration, and JWT workflow remain planned.
 
 ## Folder structure
 
@@ -108,7 +108,9 @@ The root `docker-compose.yml` provides local RabbitMQ and SeaweedFS services on 
 5. Configure an S3 client to use `http://localhost:8333` with `SEAWEEDFS_ACCESS_KEY_ID` and `SEAWEEDFS_SECRET_ACCESS_KEY` from `.env`. Create the bucket required by the client before uploading objects; the `document-generation` bucket name may be used for local development.
 6. Stop the services with `docker compose down`. This keeps named-volume data. `docker compose down --volumes` also removes the stored data.
 
-The compose configuration was validated with `docker compose --env-file .env.example config --quiet`. Container runtime verification is pending because Docker Engine access was unavailable during the latest check.
+The compose configuration was validated with `docker compose --env-file .env.example config --quiet`. The user verified in a VS Code PowerShell terminal that RabbitMQ was Up and healthy, SeaweedFS was Up and running, both services logged successful startup, and both images pulled successfully.
+
+The application reads RabbitMQ connection settings from `RABBITMQ_HOST` (defaults to `localhost`), `RABBITMQ_PORT` (defaults to `5672`), `RABBITMQ_DEFAULT_USER`, and `RABBITMQ_DEFAULT_PASS`. Make these variables available to the Spring Boot process environment; Docker Compose's `.env` file is used by Compose and is not automatically exported to a separate PowerShell process. The configured durable direct exchange is `document-generation.exchange`, the durable queue is `document-generation.queue`, and the binding routing key is `document-generation.generate`. This phase only declares connection settings and topology; it does not publish messages, add a listener, or alter the synchronous PDF endpoint.
 
 ### Spring Boot application
 
@@ -123,7 +125,7 @@ With MySQL available and `DB_PASSWORD` set, run `./mvnw.cmd spring-boot:run` on 
 
 ## Testing
 
-Run `./mvnw.cmd clean test` on Windows or `./mvnw clean test` on Unix-like systems. The full `clean test` run executed 19 tests: **18 passed, 0 failures, 1 error**. All CRUD service, DTO validation, Mustache rendering, PDF adapter, and orchestration tests passed; the pre-existing Spring application-context test could not authenticate to local MySQL (`Access denied for user 'root'@'localhost'`). The `clean compile` command completed with **BUILD SUCCESS**. PDF bytes were generated and checked in a unit test; the full suite remains blocked by the local credential mismatch.
+Run `./mvnw.cmd clean test` on Windows or `./mvnw clean test` on Unix-like systems. The verified run with Java 27.0.1.1 executed **22 tests: 22 passed, 0 failures, 0 errors**. The `DocumentGenerationApplicationTests.contextLoads` test connected to MySQL successfully. All 3 RabbitMQ topology configuration tests and the CRUD service, DTO validation, Mustache rendering, PDF adapter, and orchestration unit tests passed. Maven reported **BUILD SUCCESS**. RabbitMQ message publishing and consuming are not implemented or tested.
 
 ## Docker and CI/CD
 
@@ -144,12 +146,13 @@ Docker Compose infrastructure for local RabbitMQ and SeaweedFS is present. A con
 - [x] Template repository, service, DTO validation, CRUD API, and global error handling.
 - [x] Template CRUD manually verified in Postman and MySQL (`document_generation.doc_templates`; final record count: 1).
 - [x] Mustache-style rendering and synchronous Flying Saucer/OpenPDF PDF generation engine.
-- [x] 18 CRUD, validation, rendering, and PDF tests passed; clean compile: BUILD SUCCESS.
-- [ ] Full clean test suite: 1 existing context-load test errors on local MySQL authentication; 18 other tests pass.
+- [x] Complete Maven test suite: 22 passed, 0 failures, 0 errors; BUILD SUCCESS.
+- [x] RabbitMQ configuration tests: 3 passed, verifying durable queue, direct exchange, and routing-key binding.
 - [ ] React/TypeScript frontend.
 - [x] Local Docker Compose configuration for RabbitMQ and SeaweedFS; Compose config validation succeeded.
-- [ ] Container runtime verification (Docker Engine access was unavailable during the latest check).
-- [ ] RabbitMQ processing and SeaweedFS storage integration.
+- [x] Container runtime verification reported by the user: RabbitMQ Up and healthy; SeaweedFS Up and running; successful startup logs and image pulls.
+- [x] RabbitMQ AMQP dependency, environment-based connection settings, and durable queue/exchange/binding configuration.
+- [ ] RabbitMQ message publishing/worker processing and SeaweedFS storage integration.
 - [ ] Security/JWT flow.
 - [ ] Application container image and CI/CD.
 - [ ] AWS deployment and verification.
