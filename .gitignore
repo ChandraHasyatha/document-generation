@@ -43,6 +43,8 @@ application-prod.properties
 ### Logs ###
 *.log
 /storage/
+frontend/node_modules/
+frontend/dist/
 
 ### Operating system files ###
 Thumbs.db
