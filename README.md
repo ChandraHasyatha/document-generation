@@ -21,7 +21,7 @@ Businesses often prepare invoices, certificates, and similar documents by hand o
 - **In progress:** Define invoice and certificate template types and persist template content.
 - **Implemented:** Create, list, read by ID, update, and delete templates through REST endpoints.
 - **Planned:** Preview templates and validate their sample data.
-- **Planned:** Generate PDFs from a template and request data.
+- **Implemented:** Render template placeholders and generate PDFs from supplied JSON data.
 - **Planned:** Store and retrieve generated PDFs using MinIO.
 - **Planned:** Process long-running generation requests through RabbitMQ.
 - **Planned:** Authenticate users and authorize protected operations with Spring Security and JWT.
@@ -40,7 +40,7 @@ Businesses often prepare invoices, certificates, and similar documents by hand o
 | --- | --- | --- |
 | Backend | Java 27, Spring Boot 4.2.1, Maven | Project initialized |
 | Persistence | Spring Data JPA, MySQL | Template CRUD manually verified against MySQL |
-| Rendering | Thymeleaf, Flying Saucer / OpenPDF | Planned; dependencies and flow not implemented |
+| Rendering | Mustache-style renderer, Flying Saucer 10.8.0 / OpenPDF | Engine implemented; XHTML and CSS 2.1 based |
 | Messaging and storage | RabbitMQ, MinIO | Planned |
 | Security | Spring Security, JWT | Spring Security dependency present; JWT flow planned |
 | Frontend | React, TypeScript, HTML, CSS | Planned |
@@ -48,9 +48,9 @@ Businesses often prepare invoices, certificates, and similar documents by hand o
 
 ## Architecture overview
 
-The intended architecture has a React client calling a Spring Boot REST API. The API validates requests and delegates template and generation work to services. Spring Data JPA persists template metadata and content in MySQL. A PDF rendering component will combine template HTML/CSS with input data. For asynchronous generation, the API will publish a job to RabbitMQ; a worker will render the PDF and store it in MinIO. Authentication and authorization will protect the API.
+The intended architecture has a React client calling a Spring Boot REST API. The API validates requests and delegates template and generation work to services. Spring Data JPA persists template metadata and content in MySQL. The PDF endpoint loads a template, sends HTML/CSS and caller JSON to a Mustache-style `TemplateRenderer`, then passes the rendered XHTML to the separate `PdfRenderer` adapter backed by Flying Saucer and OpenPDF. It returns the PDF bytes directly. Asynchronous generation through RabbitMQ, storage in MinIO, and JWT protection remain planned.
 
-**Implemented today:** the Spring Boot Maven project, package skeleton, MySQL properties, `DocTemplate` entity, `TemplateType` enum, and template CRUD REST API. The frontend, PDF rendering, queue, object storage, and JWT workflow remain planned.
+**Implemented today:** the Spring Boot Maven project, package skeleton, MySQL properties, `DocTemplate` entity, `TemplateType` enum, template CRUD REST API, Mustache-style template rendering, and synchronous PDF generation. The frontend, queue, object storage, and JWT workflow remain planned.
 
 ## Folder structure
 
@@ -61,9 +61,9 @@ src/main/java/com/growfin/document_generation/
   dto/          # API request/response models and JSON sample validation
   entity/       # JPA entities; DocTemplate and TemplateType implemented
   exception/    # API error responses and global exception handling
-  integration/  # external integrations (planned)
+  integration/  # Flying Saucer/OpenPDF adapter
   repository/   # Spring Data JPA repositories; DocTemplateRepository implemented
-  service/      # template service interface and implementation
+  service/      # template and PDF use cases; renderer interfaces and Mustache implementation
 src/main/resources/
   application.properties
   static/       # Spring static assets (currently empty)
@@ -87,8 +87,9 @@ Template management is implemented at `/api/templates`. Requests and responses u
 | `GET /api/templates/{id}` | Returns a template; `200 OK` |
 | `PUT /api/templates/{id}` | Replaces template fields; `200 OK` |
 | `DELETE /api/templates/{id}` | Deletes a template; `204 No Content` |
+| `POST /api/templates/{id}/pdf` | Renders the stored template with a JSON object request body and returns `application/pdf` |
 
-Postman verification also confirmed duplicate template name returns `409 Conflict` and an empty template name returns `400 Bad Request`. `sampleData` is validated as a JSON object. The template routes are currently public while JWT authentication remains planned. PDF generation and generated-document endpoints are not implemented. Additional initial design proposals are in [docs/design.md](docs/design.md).
+The PDF endpoint takes the JSON document data as its request body; it does not use the template's stored `sampleData` unless the caller sends that value. The renderer supports escaped `{{property}}` placeholders, dotted nested names such as `{{customer.name}}`, and repeating `{{#items}}...{{/items}}` sections. Missing values render as empty text. Malformed JSON returns `400 Bad Request`, invalid Mustache sections return `422 Unprocessable Entity`, and PDF conversion failures return `500 Internal Server Error`. Template routes are currently public while JWT authentication remains planned. Asynchronous generation and generated-file storage are not implemented. Additional initial design proposals are in [docs/design.md](docs/design.md).
 
 ## Local setup
 
@@ -107,7 +108,7 @@ With MySQL available and `DB_PASSWORD` set, run `./mvnw.cmd spring-boot:run` on 
 
 ## Testing
 
-Run `./mvnw.cmd clean test` on Windows or `./mvnw clean test` on Unix-like systems. The automated test suite completed with **9 passed, 0 failures, 0 errors**. `./mvnw.cmd clean compile` completed with **BUILD SUCCESS**. Template CRUD behavior was also tested manually in Postman and verified against MySQL. The final verified `doc_templates` record count was **1**. These checks do not cover PDF generation, which is still planned.
+Run `./mvnw.cmd clean test` on Windows or `./mvnw clean test` on Unix-like systems. The full `clean test` run executed 19 tests: **18 passed, 0 failures, 1 error**. All CRUD service, DTO validation, Mustache rendering, PDF adapter, and orchestration tests passed; the pre-existing Spring application-context test could not authenticate to local MySQL (`Access denied for user 'root'@'localhost'`). The `clean compile` command completed with **BUILD SUCCESS**. PDF bytes were generated and checked in a unit test; the full suite remains blocked by the local credential mismatch.
 
 ## Docker and CI/CD
 
@@ -127,13 +128,14 @@ Docker Compose, a container image, GitHub Actions, and Jenkins pipelines are **p
 - [x] Local `clean compile` completed successfully with Java 27.0.1.1 and Maven 3.10.2.
 - [x] Template repository, service, DTO validation, CRUD API, and global error handling.
 - [x] Template CRUD manually verified in Postman and MySQL (`document_generation.doc_templates`; final record count: 1).
-- [x] Automated tests: 9 passed, 0 failures, 0 errors; Maven compilation: BUILD SUCCESS.
+- [x] Mustache-style rendering and synchronous Flying Saucer/OpenPDF PDF generation engine.
+- [x] 18 CRUD, validation, rendering, and PDF tests passed; clean compile: BUILD SUCCESS.
+- [ ] Full clean test suite: 1 existing context-load test errors on local MySQL authentication; 18 other tests pass.
 - [ ] React/TypeScript frontend.
-- [ ] HTML/CSS rendering and PDF generation.
 - [ ] RabbitMQ processing and MinIO storage.
 - [ ] Security/JWT flow.
 - [ ] Docker Compose and CI/CD.
 - [ ] AWS deployment and verification.
-- [ ] GitHub repository initialization and push.
+- [x] GitHub repository initialized and project commits pushed.
 
 Latest recorded Git commit: `706f1c7`.

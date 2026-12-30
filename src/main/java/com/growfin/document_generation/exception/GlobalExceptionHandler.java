@@ -25,6 +25,21 @@ public class GlobalExceptionHandler {
         return response(HttpStatus.CONFLICT, exception.getMessage(), Map.of());
     }
 
+    @ExceptionHandler(InvalidTemplateDataException.class)
+    public ResponseEntity<ApiError> handleInvalidTemplateData(InvalidTemplateDataException exception) {
+        return response(HttpStatus.BAD_REQUEST, exception.getMessage(), Map.of());
+    }
+
+    @ExceptionHandler(InvalidTemplateException.class)
+    public ResponseEntity<ApiError> handleInvalidTemplate(InvalidTemplateException exception) {
+        return response(HttpStatus.UNPROCESSABLE_ENTITY, exception.getMessage(), Map.of());
+    }
+
+    @ExceptionHandler(PdfRenderingException.class)
+    public ResponseEntity<ApiError> handlePdfRendering(PdfRenderingException exception) {
+        return response(HttpStatus.INTERNAL_SERVER_ERROR, exception.getMessage(), Map.of());
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ApiError> handleValidation(MethodArgumentNotValidException exception) {
         Map<String, String> fieldErrors = exception.getBindingResult().getFieldErrors().stream()

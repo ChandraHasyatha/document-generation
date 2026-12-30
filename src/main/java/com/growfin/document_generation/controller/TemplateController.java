@@ -2,10 +2,13 @@ package com.growfin.document_generation.controller;
 
 import com.growfin.document_generation.dto.TemplateRequest;
 import com.growfin.document_generation.dto.TemplateResponse;
+import com.growfin.document_generation.service.DocumentGenerationService;
 import com.growfin.document_generation.service.TemplateService;
 import jakarta.validation.Valid;
 import java.net.URI;
 import java.util.List;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,15 +18,18 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
 
 @RestController
 @RequestMapping("/api/templates")
 public class TemplateController {
 
     private final TemplateService templateService;
+    private final DocumentGenerationService documentGenerationService;
 
-    public TemplateController(TemplateService templateService) {
+    public TemplateController(TemplateService templateService, DocumentGenerationService documentGenerationService) {
         this.templateService = templateService;
+        this.documentGenerationService = documentGenerationService;
     }
 
     @PostMapping
@@ -52,5 +58,14 @@ public class TemplateController {
     public ResponseEntity<Void> deleteTemplate(@PathVariable Long id) {
         templateService.deleteTemplate(id);
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping(value = "/{id}/pdf", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> generatePdf(@PathVariable Long id, @RequestBody JsonNode data) {
+        byte[] pdf = documentGenerationService.generatePdf(id, data.toString());
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"template-" + id + ".pdf\"")
+                .body(pdf);
     }
 }

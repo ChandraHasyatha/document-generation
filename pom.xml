@@ -50,6 +50,11 @@
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-webmvc</artifactId>
 		</dependency>
+		<dependency>
+			<groupId>org.xhtmlrenderer</groupId>
+			<artifactId>flying-saucer-pdf</artifactId>
+			<version>10.8.0</version>
+		</dependency>
 
 		<dependency>
 			<groupId>com.mysql</groupId>
@@ -88,6 +93,14 @@
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<version>3.6.1</version>
+				<configuration>
+					<argLine>-Xmx1g -Djdk.net.URLClassPath.disableClassPathURLCheck=true</argLine>
+				</configuration>
 			</plugin>
 		</plugins>
 	</build>
