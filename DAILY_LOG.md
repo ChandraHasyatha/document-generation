@@ -32,3 +32,13 @@
 - **Challenges and solutions:** Maven initially selected JDK 24.0.2; commands were run with `JAVA_HOME` set to the installed JDK 27.0.1.1 without changing the project Java setting. A Jackson 3 node method in the first implementation did not exist; replaced it with the available object/array checks, then reran the test suite.
 - **Git commit reference:** No commit created for this phase.
 - **Next day's plan:** Resolve the test environment's MySQL credentials and add HTTP-level tests for the PDF endpoint.
+
+## Day 4 — 2026-12-29
+
+- **Objectives:** Add separate local Docker infrastructure for RabbitMQ and S3-compatible object storage.
+- **Work completed:** Added Docker Compose configuration for RabbitMQ with its management dashboard, health check, persistent named volume, and the dedicated `document-generation-network`. Replaced the inaccessible MinIO image with SeaweedFS using the official `chrislusf/seaweedfs:latest` image in single-node mini mode, persistent `/data` storage, and a localhost S3-compatible API mapping on port 8333. Added SeaweedFS credential variables to `.env.example`; the actual `.env` file was not read or modified. MinIO was not implemented.
+- **Files created or modified:** Updated `docker-compose.yml` and `.env.example`; updated `README.md` with setup, credential, endpoint, volume, and shutdown instructions; updated this log. No application code was modified.
+- **Testing performed and actual results:** `docker compose --env-file .env.example config --quiet` completed successfully (exit code 0). User verified in a VS Code PowerShell terminal that RabbitMQ was **Up and healthy**, SeaweedFS was **Up and running**, and `docker compose logs` showed successful startup messages for both services. The RabbitMQ and SeaweedFS images were pulled successfully.
+- **Challenges and solutions:** The MinIO registry returned 401 Unauthorized, so the local S3-compatible service was changed to SeaweedFS as requested. Container status and startup were verified by the user in their VS Code PowerShell terminal.
+- **Git commit reference:** None.
+- **Next day's plan:** Integrate the verified local RabbitMQ and SeaweedFS services with their respective application features in later phases.

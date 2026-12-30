@@ -22,7 +22,7 @@ Businesses often prepare invoices, certificates, and similar documents by hand o
 - **Implemented:** Create, list, read by ID, update, and delete templates through REST endpoints.
 - **Planned:** Preview templates and validate their sample data.
 - **Implemented:** Render template placeholders and generate PDFs from supplied JSON data.
-- **Planned:** Store and retrieve generated PDFs using MinIO.
+- **Planned:** Store and retrieve generated PDFs using SeaweedFS, the current local S3-compatible alternative.
 - **Planned:** Process long-running generation requests through RabbitMQ.
 - **Planned:** Authenticate users and authorize protected operations with Spring Security and JWT.
 
@@ -41,16 +41,16 @@ Businesses often prepare invoices, certificates, and similar documents by hand o
 | Backend | Java 27, Spring Boot 4.2.1, Maven | Project initialized |
 | Persistence | Spring Data JPA, MySQL | Template CRUD manually verified against MySQL |
 | Rendering | Mustache-style renderer, Flying Saucer 10.8.0 / OpenPDF | Engine implemented; XHTML and CSS 2.1 based |
-| Messaging and storage | RabbitMQ, MinIO | Planned |
+| Messaging and storage | RabbitMQ, SeaweedFS | Local Docker infrastructure configured; application integration planned |
 | Security | Spring Security, JWT | Spring Security dependency present; JWT flow planned |
 | Frontend | React, TypeScript, HTML, CSS | Planned |
-| Delivery | Git/GitHub, Docker Compose, GitHub Actions, Jenkins, AWS | Planned |
+| Delivery | Git/GitHub, Docker Compose, GitHub Actions, Jenkins, AWS | Local service Compose config present; application image and CI/CD planned |
 
 ## Architecture overview
 
-The intended architecture has a React client calling a Spring Boot REST API. The API validates requests and delegates template and generation work to services. Spring Data JPA persists template metadata and content in MySQL. The PDF endpoint loads a template, sends HTML/CSS and caller JSON to a Mustache-style `TemplateRenderer`, then passes the rendered XHTML to the separate `PdfRenderer` adapter backed by Flying Saucer and OpenPDF. It returns the PDF bytes directly. Asynchronous generation through RabbitMQ, storage in MinIO, and JWT protection remain planned.
+The intended architecture has a React client calling a Spring Boot REST API. The API validates requests and delegates template and generation work to services. Spring Data JPA persists template metadata and content in MySQL. The PDF endpoint loads a template, sends HTML/CSS and caller JSON to a Mustache-style `TemplateRenderer`, then passes the rendered XHTML to the separate `PdfRenderer` adapter backed by Flying Saucer and OpenPDF. It returns the PDF bytes directly. Asynchronous generation through RabbitMQ, storage in SeaweedFS, and JWT protection remain planned. SeaweedFS is the current local S3-compatible alternative; MinIO is not part of this setup.
 
-**Implemented today:** the Spring Boot Maven project, package skeleton, MySQL properties, `DocTemplate` entity, `TemplateType` enum, template CRUD REST API, Mustache-style template rendering, and synchronous PDF generation. The frontend, queue, object storage, and JWT workflow remain planned.
+**Implemented today:** the Spring Boot Maven project, package skeleton, MySQL properties, `DocTemplate` entity, `TemplateType` enum, template CRUD REST API, Mustache-style template rendering, and synchronous PDF generation. Local Docker Compose infrastructure is configured for RabbitMQ and SeaweedFS. The frontend, queue integration, object storage integration, and JWT workflow remain planned.
 
 ## Folder structure
 
@@ -93,14 +93,29 @@ The PDF endpoint takes the JSON document data as its request body; it does not u
 
 ## Local setup
 
-Prerequisites: a compatible JDK (the project currently declares Java 27), Maven or the included Maven wrapper, and MySQL.
+Prerequisites: Docker Desktop with Docker Compose, a compatible JDK (the project currently declares Java 27), Maven or the included Maven wrapper, and MySQL.
+
+### RabbitMQ and SeaweedFS
+
+The root `docker-compose.yml` provides local RabbitMQ and SeaweedFS services on a dedicated `document-generation-network`. RabbitMQ exposes AMQP on `localhost:5672` and its management dashboard on `http://localhost:15672`. SeaweedFS runs in single-node mini mode and exposes its S3-compatible API on `http://localhost:8333`. Both services use named volumes (`rabbitmq_data` and `seaweedfs_data`) so their data persists across container recreation. SeaweedFS is the local S3-compatible alternative in this setup; MinIO is not configured.
+
+1. Copy `.env.example` to `.env` and replace the example values with local credentials. Do not commit `.env` or place credentials in application source files.
+   - Windows PowerShell: `Copy-Item .env.example .env`
+   - macOS/Linux: `cp .env.example .env`
+2. Start the infrastructure from the project root with `docker compose up -d`.
+3. Check service state with `docker compose ps`. RabbitMQ should report healthy after its health check succeeds.
+4. Open the RabbitMQ dashboard at `http://localhost:15672` and sign in with the `RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS` values from `.env`.
+5. Configure an S3 client to use `http://localhost:8333` with `SEAWEEDFS_ACCESS_KEY_ID` and `SEAWEEDFS_SECRET_ACCESS_KEY` from `.env`. Create the bucket required by the client before uploading objects; the `document-generation` bucket name may be used for local development.
+6. Stop the services with `docker compose down`. This keeps named-volume data. `docker compose down --volumes` also removes the stored data.
+
+The compose configuration was validated with `docker compose --env-file .env.example config --quiet`. Container runtime verification is pending because Docker Engine access was unavailable during the latest check.
+
+### Spring Boot application
 
 1. Create a MySQL database named `document_generation`.
 2. Set `DB_PASSWORD` in the shell/environment used to launch the application. Do not put the password in source control.
-3. Confirm the configured URL and username in `src/main/resources/application.properties` match the local MySQL setup.
+3. Confirm the configured URL and username in `src/main/resources/application.properties` match the local MySQL setup. The current properties expect MySQL at `localhost:3306` and username `root`.
 4. From the project root, compile with `./mvnw.cmd compile` on Windows or `./mvnw compile` on Unix-like systems.
-
-The current properties expect MySQL at `localhost:3306` and username `root`. No Docker Compose file is present yet.
 
 ## Running
 
@@ -112,11 +127,11 @@ Run `./mvnw.cmd clean test` on Windows or `./mvnw clean test` on Unix-like syste
 
 ## Docker and CI/CD
 
-Docker Compose, a container image, GitHub Actions, and Jenkins pipelines are **planned** and are not currently present. The intended pipeline will compile and test on changes, build a container image, and publish/deploy it using secrets managed by the CI environment.
+Docker Compose infrastructure for local RabbitMQ and SeaweedFS is present. A container image for the Spring Boot application, GitHub Actions, and Jenkins pipelines are **planned**. The intended pipeline will compile and test on changes, build a container image, and publish/deploy it using secrets managed by the CI environment.
 
 ## AWS deployment plan
 
-**Planned:** deploy the Spring Boot API and generation worker as container workloads (for example, ECS), use managed MySQL (RDS), managed RabbitMQ (Amazon MQ), and S3-compatible object storage (or MinIO where operationally appropriate). Put secrets in AWS Secrets Manager or Parameter Store, serve the frontend through a static hosting/CDN setup, and configure TLS, logs, health checks, backups, and least-privilege IAM. This deployment has not been provisioned or tested.
+**Planned:** deploy the Spring Boot API and generation worker as container workloads (for example, ECS), use managed MySQL (RDS), managed RabbitMQ (Amazon MQ), and S3-compatible object storage. Put secrets in AWS Secrets Manager or Parameter Store, serve the frontend through a static hosting/CDN setup, and configure TLS, logs, health checks, backups, and least-privilege IAM. This deployment has not been provisioned or tested.
 
 ## Progress checklist
 
@@ -132,9 +147,11 @@ Docker Compose, a container image, GitHub Actions, and Jenkins pipelines are **p
 - [x] 18 CRUD, validation, rendering, and PDF tests passed; clean compile: BUILD SUCCESS.
 - [ ] Full clean test suite: 1 existing context-load test errors on local MySQL authentication; 18 other tests pass.
 - [ ] React/TypeScript frontend.
-- [ ] RabbitMQ processing and MinIO storage.
+- [x] Local Docker Compose configuration for RabbitMQ and SeaweedFS; Compose config validation succeeded.
+- [ ] Container runtime verification (Docker Engine access was unavailable during the latest check).
+- [ ] RabbitMQ processing and SeaweedFS storage integration.
 - [ ] Security/JWT flow.
-- [ ] Docker Compose and CI/CD.
+- [ ] Application container image and CI/CD.
 - [ ] AWS deployment and verification.
 - [x] GitHub repository initialized and project commits pushed.
 
