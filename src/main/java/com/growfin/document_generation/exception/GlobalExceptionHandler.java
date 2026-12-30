@@ -20,6 +20,11 @@ public class GlobalExceptionHandler {
         return response(HttpStatus.NOT_FOUND, exception.getMessage(), Map.of());
     }
 
+    @ExceptionHandler(DocumentQueueException.class)
+    public ResponseEntity<ApiError> handleDocumentQueueFailure(DocumentQueueException exception) {
+        return response(HttpStatus.SERVICE_UNAVAILABLE, exception.getMessage(), Map.of());
+    }
+
     @ExceptionHandler(DuplicateTemplateNameException.class)
     public ResponseEntity<ApiError> handleDuplicateName(DuplicateTemplateNameException exception) {
         return response(HttpStatus.CONFLICT, exception.getMessage(), Map.of());

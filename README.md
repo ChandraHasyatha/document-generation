@@ -74,7 +74,7 @@ docs/design.md  # initial system design
 
 ## Database overview
 
-MySQL database `document_generation` is configured in `src/main/resources/application.properties`; Hibernate schema update is enabled. The `doc_templates` table stores `DocTemplate` records: unique name, enum type, HTML, CSS, sample JSON text, and creation/update timestamps. Template CRUD was manually verified against MySQL; the final verified table record count was **1**. Additional entities such as generated-document jobs and user accounts are **planned**.
+MySQL database `document_generation` is configured in `src/main/resources/application.properties`; Hibernate schema update is enabled. The `doc_templates` table stores `DocTemplate` records: unique name, enum type, HTML, CSS, sample JSON text, and creation/update timestamps. Template CRUD was manually verified against MySQL; the final verified table record count was **1**. The `documents` table stores each generation request, its template, JSON input, lifecycle status, and future output metadata. User accounts remain planned.
 
 ## API overview
 
@@ -88,8 +88,9 @@ Template management is implemented at `/api/templates`. Requests and responses u
 | `PUT /api/templates/{id}` | Replaces template fields; `200 OK` |
 | `DELETE /api/templates/{id}` | Deletes a template; `204 No Content` |
 | `POST /api/templates/{id}/pdf` | Renders the stored template with a JSON object request body and returns `application/pdf` |
+| `POST /api/documents` | Accepts `{ "templateId": 1, "data": { ... } }`, persists a `QUEUED` document, and publishes a job; `202 Accepted` with document ID and status |
 
-The PDF endpoint takes the JSON document data as its request body; it does not use the template's stored `sampleData` unless the caller sends that value. The renderer supports escaped `{{property}}` placeholders, dotted nested names such as `{{customer.name}}`, and repeating `{{#items}}...{{/items}}` sections. Missing values render as empty text. Malformed JSON returns `400 Bad Request`, invalid Mustache sections return `422 Unprocessable Entity`, and PDF conversion failures return `500 Internal Server Error`. Template routes are currently public while JWT authentication remains planned. Asynchronous generation and generated-file storage are not implemented. Additional initial design proposals are in [docs/design.md](docs/design.md).
+The document creation endpoint requires a positive `templateId` and a non-empty JSON object in `data`. It returns `404 Not Found` when the template does not exist. On a reported RabbitMQ publish failure, the persisted row is changed to `FAILED` with an error and finish time, and the API returns `503 Service Unavailable`. The existing PDF endpoint takes the JSON document data as its request body; it does not use the template's stored `sampleData` unless the caller sends that value. The renderer supports escaped `{{property}}` placeholders, dotted nested names such as `{{customer.name}}`, and repeating `{{#items}}...{{/items}}` sections. Missing values render as empty text. Malformed JSON returns `400 Bad Request`, invalid Mustache sections return `422 Unprocessable Entity`, and PDF conversion failures return `500 Internal Server Error`. Template routes are public; other routes, including `/api/documents`, follow the existing authenticated security policy. The new endpoint persists and publishes requests, but the current consumer still only validates template references; PDF generation and generated-file storage are not connected to the asynchronous worker. MySQL and RabbitMQ do not share an atomic transaction. The service publishes once per create request and records reported publish failures, but it does not provide an outbox or broker-confirmed exactly-once delivery. Additional initial design proposals are in [docs/design.md](docs/design.md).
 
 ## Local setup
 
@@ -155,7 +156,9 @@ Docker Compose infrastructure for local RabbitMQ and SeaweedFS is present. A con
 - [x] RabbitMQ producer service and Mockito tests for publishing and failure handling.
 - [x] RabbitMQ consumer validates template references; bounded retries and durable dead-letter routing configured; Mockito unit tests pass.
 - [x] Document persistence foundation: `Document` entity, `DocumentStatus` lifecycle enum, and `DocumentRepository`. Request data is mapped as a MySQL 8 JSON column; repository persistence and nested JSON round-trip are covered with H2.
-- [x] Latest full Maven suite: 29 passed, 0 failures, 0 errors; BUILD SUCCESS.
+- [x] `POST /api/documents` validates requests and templates, persists a queued document, and publishes one RabbitMQ message; reported publish failures mark the persisted row `FAILED`.
+- [x] Document creation unit, validation, and H2-backed integration tests.
+- [x] Latest full Maven suite: 37 passed, 0 failures, 0 errors; BUILD SUCCESS.
 - [ ] Live RabbitMQ integration verification, asynchronous PDF generation, and SeaweedFS storage integration.
 - [ ] Security/JWT flow.
 - [ ] Application container image and CI/CD.
