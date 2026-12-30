@@ -42,6 +42,7 @@ application-prod.properties
 
 ### Logs ###
 *.log
+/storage/
 
 ### Operating system files ###
 Thumbs.db

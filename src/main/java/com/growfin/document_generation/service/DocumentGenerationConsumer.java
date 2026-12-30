@@ -2,7 +2,6 @@ package com.growfin.document_generation.service;
 
 import com.growfin.document_generation.config.RabbitMqConfig;
 import com.growfin.document_generation.dto.DocumentGenerationMessage;
-import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -13,31 +12,32 @@ public class DocumentGenerationConsumer {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(DocumentGenerationConsumer.class);
 
-    private final TemplateService templateService;
+    private final DocumentGenerationWorker documentGenerationWorker;
 
-    public DocumentGenerationConsumer(TemplateService templateService) {
-        this.templateService = templateService;
+    public DocumentGenerationConsumer(DocumentGenerationWorker documentGenerationWorker) {
+        this.documentGenerationWorker = documentGenerationWorker;
     }
 
     @RabbitListener(queues = RabbitMqConfig.DOCUMENT_GENERATION_QUEUE)
     public void consume(DocumentGenerationMessage message) {
-        UUID documentId = message == null ? null : message.documentId();
+        String jobId = message == null ? null : String.valueOf(message.documentId());
         Long templateId = message == null ? null : message.templateId();
-        LOGGER.info("Received document generation message: documentId={}, templateId={}", documentId, templateId);
+        String documentId = message == null || message.metadata() == null
+                ? null
+                : message.metadata().get("documentId");
+        LOGGER.info(
+                "Received document generation message: jobId={}, documentId={}, templateId={}",
+                jobId,
+                documentId,
+                templateId);
 
         try {
-            if (message == null) {
-                throw new IllegalArgumentException("Document generation message is required");
-            }
-
-            templateService.getTemplateById(message.templateId());
-            LOGGER.info(
-                    "Validated document generation request: documentId={}, templateId={}; PDF generation and storage are not connected to this consumer",
-                    documentId,
-                    templateId);
+            documentGenerationWorker.process(message);
+            LOGGER.info("Finished document generation message: jobId={}, documentId={}", jobId, documentId);
         } catch (RuntimeException exception) {
             LOGGER.error(
-                    "Document generation message processing failed: documentId={}, templateId={}",
+                    "Document generation message processing failed: jobId={}, documentId={}, templateId={}",
+                    jobId,
                     documentId,
                     templateId,
                     exception);

@@ -6,7 +6,6 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 
 import com.growfin.document_generation.dto.DocumentGenerationMessage;
-import com.growfin.document_generation.exception.TemplateNotFoundException;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
@@ -20,39 +19,46 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class DocumentGenerationConsumerTest {
 
     @Mock
-    private TemplateService templateService;
+    private DocumentGenerationWorker worker;
 
     private DocumentGenerationConsumer consumer;
 
     @BeforeEach
     void setUp() {
-        consumer = new DocumentGenerationConsumer(templateService);
+        consumer = new DocumentGenerationConsumer(worker);
     }
 
     @Test
-    void validatesTemplateForReceivedMessage() {
-        DocumentGenerationMessage message = new DocumentGenerationMessage(
-                UUID.randomUUID(), 42L, Instant.parse("2026-12-30T00:00:00Z"), Map.of("requestedBy", "api"));
+    void delegatesMessageToWorker() {
+        DocumentGenerationMessage message = message();
 
         consumer.consume(message);
 
-        verify(templateService).getTemplateById(42L);
+        verify(worker).process(message);
     }
 
     @Test
-    void propagatesProcessingFailureSoListenerDoesNotAcknowledgeItAsSuccessful() {
-        DocumentGenerationMessage message = new DocumentGenerationMessage(
-                UUID.randomUUID(), 99L, Instant.parse("2026-12-30T00:00:00Z"), Map.of());
-        TemplateNotFoundException failure = new TemplateNotFoundException(99L);
-        doThrow(failure).when(templateService).getTemplateById(99L);
+    void propagatesWorkerFailureSoListenerUsesRetryAndDeadLetterHandling() {
+        DocumentGenerationMessage message = message();
+        IllegalStateException failure = new IllegalStateException("render failed");
+        doThrow(failure).when(worker).process(message);
 
-        TemplateNotFoundException thrown = assertThrows(TemplateNotFoundException.class, () -> consumer.consume(message));
+        IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> consumer.consume(message));
 
         assertSame(failure, thrown);
     }
 
     @Test
-    void rejectsNullMessage() {
+    void propagatesNullMessageFailureFromWorker() {
+        doThrow(new IllegalArgumentException("Document generation message is required"))
+                .when(worker).process(null);
+
         assertThrows(IllegalArgumentException.class, () -> consumer.consume(null));
+        verify(worker).process(null);
+    }
+
+    private DocumentGenerationMessage message() {
+        return new DocumentGenerationMessage(
+                UUID.randomUUID(), 42L, Instant.parse("2026-12-30T00:00:00Z"), Map.of("documentId", "7"));
     }
 }
