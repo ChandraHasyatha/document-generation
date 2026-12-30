@@ -51,4 +51,14 @@
 - **Testing performed and actual results:** Verified with Java 27.0.1.1: `.\mvnw.cmd clean test` completed with **22 tests passed, 0 failures, 0 errors; BUILD SUCCESS**. The application context connected to MySQL successfully. All 3 RabbitMQ topology configuration tests passed. This verifies configuration bean declarations; RabbitMQ message publishing and consuming have not been implemented or tested.
 - **Challenges and solutions:** An earlier test run failed because the local MySQL credential was rejected. After correcting the local test environment, the full suite passed. No credentials were recorded in this log.
 - **Git commit reference:** None.
-- **Next day's plan:** Add the message publishing/worker phase separately after resolving the MySQL test environment.
+- **Next day's plan:** Implement message publishing and worker processing as separate RabbitMQ phases.
+
+## Day 6 — 2026-12-30
+
+- **Objectives:** Implement a RabbitMQ producer for document-generation jobs without changing synchronous PDF generation or adding a consumer.
+- **Work completed:** Added `DocumentGenerationMessage` with a generated UUID document ID, template ID, request timestamp, and immutable metadata map. Added `DocumentGenerationProducer`, which uses constructor-injected `RabbitTemplate` and the existing exchange/routing key. Configured Jackson JSON message conversion so the broker payload is JSON and contains no PDF bytes. Broker publish failures are wrapped in `DocumentGenerationPublishException`. The synchronous PDF endpoint is unchanged and does not invoke the producer. No consumer or worker was implemented.
+- **Files created or modified:** Added `src/main/java/com/growfin/document_generation/dto/DocumentGenerationMessage.java`, `src/main/java/com/growfin/document_generation/service/DocumentGenerationProducer.java`, `src/main/java/com/growfin/document_generation/exception/DocumentGenerationPublishException.java`, and `src/test/java/com/growfin/document_generation/service/DocumentGenerationProducerTest.java`. Modified `src/main/java/com/growfin/document_generation/config/RabbitMqConfig.java` to expose the existing topology names and register JSON conversion. Updated `README.md` and this log. Docker Compose and `.env` were not modified.
+- **Testing performed and actual results:** Ran `.\mvnw.cmd clean test` with Java 27.0.1.1. Maven compiled 29 main source files and 8 test source files. **25 tests ran: 24 passed, 0 failures, 1 error.** All 3 new producer tests passed. The existing `DocumentGenerationApplicationTests.contextLoads` errored because MySQL rejected `root@localhost` authentication. Maven reported **BUILD FAILURE** from this existing context-load error. No RabbitMQ broker integration test or consumer test was run.
+- **Challenges and solutions:** Producer unit tests passed, including the RabbitTemplate failure path. Full-suite verification remains blocked by the local MySQL authentication error in this execution environment; no credentials were included in project files or logs.
+- **Git commit reference:** None.
+- **Next day's plan:** Implement a RabbitMQ consumer and worker in a separate phase.
