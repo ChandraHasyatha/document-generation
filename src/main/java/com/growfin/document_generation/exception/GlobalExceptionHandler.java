@@ -3,6 +3,7 @@ package com.growfin.document_generation.exception;
 import java.time.Instant;
 import java.util.Map;
 import java.util.stream.Collectors;
+import com.growfin.document_generation.storage.DocumentStorageException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -19,6 +20,21 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(TemplateNotFoundException.class)
     public ResponseEntity<ApiError> handleNotFound(TemplateNotFoundException exception) {
         return response(HttpStatus.NOT_FOUND, exception.getMessage(), Map.of());
+    }
+
+    @ExceptionHandler({DocumentNotFoundException.class, DocumentFileNotFoundException.class})
+    public ResponseEntity<ApiError> handleDocumentNotFound(RuntimeException exception) {
+        return response(HttpStatus.NOT_FOUND, exception.getMessage(), Map.of());
+    }
+
+    @ExceptionHandler(DocumentNotReadyException.class)
+    public ResponseEntity<ApiError> handleDocumentNotReady(DocumentNotReadyException exception) {
+        return response(HttpStatus.CONFLICT, exception.getMessage(), Map.of());
+    }
+
+    @ExceptionHandler(DocumentStorageException.class)
+    public ResponseEntity<ApiError> handleDocumentStorageFailure(DocumentStorageException exception) {
+        return response(HttpStatus.SERVICE_UNAVAILABLE, "Document storage is unavailable", Map.of());
     }
 
     @ExceptionHandler(DocumentQueueException.class)

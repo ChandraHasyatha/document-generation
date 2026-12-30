@@ -75,6 +75,11 @@ public class SeaweedFsDocumentStorage implements DocumentStorage {
         try {
             return s3Client.getObjectAsBytes(GetObjectRequest.builder().bucket(bucket).key(fileKey).build())
                     .asByteArray();
+        } catch (S3Exception exception) {
+            if (exception.statusCode() == 404) {
+                throw new DocumentObjectNotFoundException(fileKey, exception);
+            }
+            throw new DocumentStorageException("Could not download document object " + fileKey, exception);
         } catch (RuntimeException exception) {
             throw new DocumentStorageException("Could not download document object " + fileKey, exception);
         }

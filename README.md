@@ -90,8 +90,12 @@ Template management is implemented at `/api/templates`. Requests and responses u
 | `POST /api/templates/{id}/pdf` | Renders the stored template with a JSON object request body and returns `application/pdf` |
 | `POST /api/documents` | Accepts `{ "templateId": 1, "data": { ... } }`, persists a `QUEUED` document, and publishes a job; `202 Accepted` with document ID and status |
 | `GET /api/documents` | Returns paginated document history, newest first; supports `page`, `size`, `status`, and `templateId`; `200 OK` |
+| `GET /api/documents/{id}` | Returns document lifecycle and PDF metadata; `200 OK`, or `404 Not Found` |
+| `GET /api/documents/{id}/download` | Downloads the generated PDF for a `READY` document as an attachment; `application/pdf` |
 
 The document creation endpoint requires a positive `templateId` and a non-empty JSON object in `data`. It returns `404 Not Found` when the template does not exist. On a reported RabbitMQ publish failure, the persisted row is changed to `FAILED` with an error and finish time, and the API returns `503 Service Unavailable`. The worker reads the database document ID from message metadata, atomically claims only `QUEUED` or retryable `FAILED` rows, and skips duplicate deliveries for rows already `RENDERING` or `READY`. It marks processing failures `FAILED` and rethrows them so RabbitMQ's bounded retry/dead-letter path applies. Generated files use a deterministic `documents/{id}.pdf` key, so retries replace the same file rather than creating a second key. The default storage adapter is SeaweedFS S3-compatible storage; `local-storage` remains available as an explicit profile. Page count is read from generated PDF bytes with OpenPDF. The synchronous PDF endpoint remains unchanged. Template routes are public; other routes, including `/api/documents`, follow the existing authenticated security policy. Database transactions cover only claim and status updates, not rendering or storage. MySQL and RabbitMQ do not share an atomic transaction; there is no transactional outbox or broker-confirmed exactly-once delivery. Additional initial design proposals are in [docs/design.md](docs/design.md).
+
+Document details are returned as a DTO containing the document and template IDs, status, timestamps, PDF byte size and page count. `lastError` is omitted unless a failure populated it. The download route serves bytes only for `READY` documents; other statuses return `409 Conflict` without accessing storage. A missing document or missing stored object returns `404 Not Found`; a storage outage returns `503 Service Unavailable`.
 
 ### Document history
 
@@ -122,6 +126,26 @@ GET /api/documents?page=0&size=10&status=READY&templateId=1
   "totalPages": 1
 }
 ```
+
+### Document details and PDF download
+
+```http
+GET /api/documents/42
+```
+
+```json
+{
+  "id": 42,
+  "templateId": 1,
+  "status": "READY",
+  "createdAt": "2026-12-30T12:15:00",
+  "finishedAt": "2026-12-30T12:15:03",
+  "sizeBytes": 18432,
+  "pages": 1
+}
+```
+
+Download the ready output with `GET /api/documents/42/download`. The response is `200 OK`, `Content-Type: application/pdf`, and an attachment named `document-42.pdf`. A document that is not `READY` returns `409 Conflict`.
 
 ## Local setup
 
@@ -195,8 +219,9 @@ Docker Compose infrastructure for local RabbitMQ and SeaweedFS is present. A con
 - [x] Document persistence foundation: `Document` entity, `DocumentStatus` lifecycle enum, and `DocumentRepository`. Request data is mapped as a MySQL 8 JSON column; repository persistence and nested JSON round-trip are covered with H2.
 - [x] `POST /api/documents` validates requests and templates, persists a queued document, and publishes one RabbitMQ message; reported publish failures mark the persisted row `FAILED`.
 - [x] `GET /api/documents` returns DTO-based history with pagination, status/template filters, newest-first ordering, and invalid-query responses.
+- [x] `GET /api/documents/{id}` returns document metadata as a DTO; `GET /api/documents/{id}/download` serves ready PDFs through `DocumentStorage`.
 - [x] Document creation unit, validation, and H2-backed integration tests.
-- [x] Latest full Maven suite: 61 tests, 0 failures, 0 errors, 1 optional integration test skipped; BUILD SUCCESS.
+- [x] Latest full Maven suite: 65 tests, 0 failures, 0 errors, 1 optional integration test skipped; BUILD SUCCESS.
 - [x] Asynchronous worker unit tests cover state transitions, rendering/storage failures, and duplicate deliveries.
 - [x] SeaweedFS S3-compatible storage adapter with mocked upload/read/delete and bucket provisioning tests.
 - [x] Actual SeaweedFS bucket access and PDF upload/read/delete verification via the opt-in integration test.

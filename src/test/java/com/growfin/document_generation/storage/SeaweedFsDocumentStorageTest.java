@@ -110,7 +110,8 @@ class SeaweedFsDocumentStorageTest {
         when(s3Client.getObjectAsBytes(any(GetObjectRequest.class)))
                 .thenThrow(S3Exception.builder().message("missing object").statusCode(404).build());
 
-        assertThatThrownBy(() -> storage.read("documents/82.pdf")).isInstanceOf(DocumentStorageException.class);
+        assertThatThrownBy(() -> storage.read("documents/82.pdf"))
+                .isInstanceOf(DocumentObjectNotFoundException.class);
 
         when(s3Client.deleteObject(any(DeleteObjectRequest.class)))
                 .thenThrow(S3Exception.builder().message("access denied").statusCode(403).build());

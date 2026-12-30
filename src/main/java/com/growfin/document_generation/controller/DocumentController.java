@@ -2,13 +2,21 @@ package com.growfin.document_generation.controller;
 
 import com.growfin.document_generation.dto.CreateDocumentRequest;
 import com.growfin.document_generation.dto.DocumentCreationResponse;
+import com.growfin.document_generation.dto.DocumentDetailsResponse;
 import com.growfin.document_generation.dto.DocumentHistoryResponse;
+import com.growfin.document_generation.dto.DocumentPdfDownload;
 import com.growfin.document_generation.entity.DocumentStatus;
 import com.growfin.document_generation.service.DocumentCreationService;
 import com.growfin.document_generation.service.DocumentHistoryService;
+import com.growfin.document_generation.service.DocumentReadService;
 import jakarta.validation.Valid;
+import java.nio.charset.StandardCharsets;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -21,12 +29,15 @@ public class DocumentController {
 
     private final DocumentCreationService documentCreationService;
     private final DocumentHistoryService documentHistoryService;
+    private final DocumentReadService documentReadService;
 
     public DocumentController(
             DocumentCreationService documentCreationService,
-            DocumentHistoryService documentHistoryService) {
+            DocumentHistoryService documentHistoryService,
+            DocumentReadService documentReadService) {
         this.documentCreationService = documentCreationService;
         this.documentHistoryService = documentHistoryService;
+        this.documentReadService = documentReadService;
     }
 
     @PostMapping
@@ -42,5 +53,21 @@ public class DocumentController {
             @RequestParam(required = false) DocumentStatus status,
             @RequestParam(required = false) Long templateId) {
         return ResponseEntity.ok(documentHistoryService.findHistory(page, size, status, templateId));
+    }
+
+    @GetMapping("/{id}")
+    public ResponseEntity<DocumentDetailsResponse> getDocumentDetails(@PathVariable Long id) {
+        return ResponseEntity.ok(documentReadService.getDetails(id));
+    }
+
+    @GetMapping("/{id}/download")
+    public ResponseEntity<byte[]> downloadDocumentPdf(@PathVariable Long id) {
+        DocumentPdfDownload pdf = documentReadService.downloadPdf(id);
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .contentLength(pdf.content().length)
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename(pdf.filename(), StandardCharsets.UTF_8).build().toString())
+                .body(pdf.content());
     }
 }

@@ -1,7 +1,15 @@
 package com.growfin.document_generation.integration;
 
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.containsString;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -11,6 +19,10 @@ import com.growfin.document_generation.entity.DocumentStatus;
 import com.growfin.document_generation.entity.TemplateType;
 import com.growfin.document_generation.repository.DocTemplateRepository;
 import com.growfin.document_generation.repository.DocumentRepository;
+import com.growfin.document_generation.storage.DocumentObjectNotFoundException;
+import com.growfin.document_generation.storage.DocumentStorage;
+import com.growfin.document_generation.storage.DocumentStorageException;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +31,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.security.test.context.support.WithMockUser;
 
@@ -47,6 +60,11 @@ class DocumentHistoryControllerIntegrationTest {
     private DocTemplate firstTemplate;
     private DocTemplate secondTemplate;
 
+    private Document readyDocument;
+
+    @MockitoBean
+    private DocumentStorage documentStorage;
+
     @BeforeEach
     void setUp() {
         documentRepository.deleteAll();
@@ -55,9 +73,16 @@ class DocumentHistoryControllerIntegrationTest {
                 new DocTemplate("History API one", TemplateType.INVOICE, "<p/>", "", "{}"));
         secondTemplate = templateRepository.saveAndFlush(
                 new DocTemplate("History API two", TemplateType.INVOICE, "<p/>", "", "{}"));
-        save(firstTemplate, DocumentStatus.READY, LocalDateTime.of(2026, 1, 1, 10, 0));
+        readyDocument = save(firstTemplate, DocumentStatus.READY, LocalDateTime.of(2026, 1, 1, 10, 0));
+        readyDocument.setFileKey("documents/" + readyDocument.getId() + ".pdf");
+        readyDocument.setSizeBytes(15L);
+        readyDocument.setPages(1);
+        readyDocument.setFinishedAt(LocalDateTime.of(2026, 1, 1, 10, 1));
+        documentRepository.save(readyDocument);
         save(firstTemplate, DocumentStatus.QUEUED, LocalDateTime.of(2026, 1, 3, 10, 0));
-        save(secondTemplate, DocumentStatus.FAILED, LocalDateTime.of(2026, 1, 2, 10, 0));
+        Document failed = save(secondTemplate, DocumentStatus.FAILED, LocalDateTime.of(2026, 1, 2, 10, 0));
+        failed.setLastError("render failed");
+        documentRepository.save(failed);
         documentRepository.flush();
     }
 
@@ -108,10 +133,74 @@ class DocumentHistoryControllerIntegrationTest {
                 .andExpect(status().isBadRequest());
     }
 
-    private void save(DocTemplate template, DocumentStatus status, LocalDateTime createdAt) {
+    @Test
+    void getsDocumentDetailsAndReturnsNotFoundForMissingId() throws Exception {
+        mockMvc.perform(get("/api/documents/{id}", readyDocument.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(readyDocument.getId()))
+                .andExpect(jsonPath("$.templateId").value(firstTemplate.getId()))
+                .andExpect(jsonPath("$.status").value("READY"))
+                .andExpect(jsonPath("$.sizeBytes").value(15))
+                .andExpect(jsonPath("$.pages").value(1))
+                .andExpect(jsonPath("$.lastError").doesNotExist());
+
+        Document failed = documentRepository.findHistory(DocumentStatus.FAILED, null,
+                org.springframework.data.domain.PageRequest.of(0, 1)).getContent().getFirst();
+        mockMvc.perform(get("/api/documents/{id}", failed.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lastError").value("render failed"));
+
+        mockMvc.perform(get("/api/documents/{id}", 999999L))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void downloadsReadyPdfWithExpectedHeadersAndBytes() throws Exception {
+        byte[] pdfBytes = "%PDF-1.7 sample".getBytes(StandardCharsets.US_ASCII);
+        when(documentStorage.read(readyDocument.getFileKey())).thenReturn(pdfBytes);
+
+        mockMvc.perform(get("/api/documents/{id}/download", readyDocument.getId()))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("application/pdf"))
+                .andExpect(header().longValue("Content-Length", pdfBytes.length))
+                .andExpect(header().string("Content-Disposition", containsString("document-" + readyDocument.getId() + ".pdf")))
+                .andExpect(content().bytes(pdfBytes));
+    }
+
+    @Test
+    void rejectsQueuedAndFailedDownloadsWithoutReadingStorage() throws Exception {
+        Document queued = documentRepository.findHistory(DocumentStatus.QUEUED, null,
+                org.springframework.data.domain.PageRequest.of(0, 1)).getContent().getFirst();
+        Document failed = documentRepository.findHistory(DocumentStatus.FAILED, null,
+                org.springframework.data.domain.PageRequest.of(0, 1)).getContent().getFirst();
+
+        mockMvc.perform(get("/api/documents/{id}/download", queued.getId()))
+                .andExpect(status().isConflict());
+        mockMvc.perform(get("/api/documents/{id}/download", failed.getId()))
+                .andExpect(status().isConflict());
+        verify(documentStorage, never()).read(anyString());
+    }
+
+    @Test
+    void mapsMissingPdfObjectToNotFoundAndStorageOutageToServiceUnavailable() throws Exception {
+        when(documentStorage.read(readyDocument.getFileKey()))
+                .thenThrow(new DocumentObjectNotFoundException(readyDocument.getFileKey(),
+                        new java.nio.file.NoSuchFileException(readyDocument.getFileKey())));
+        mockMvc.perform(get("/api/documents/{id}/download", readyDocument.getId()))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/documents/{id}/download", 999999L))
+                .andExpect(status().isNotFound());
+
+        doThrow(new DocumentStorageException("storage unavailable", new IllegalStateException()))
+                .when(documentStorage).read(readyDocument.getFileKey());
+        mockMvc.perform(get("/api/documents/{id}/download", readyDocument.getId()))
+                .andExpect(status().isServiceUnavailable());
+    }
+
+    private Document save(DocTemplate template, DocumentStatus status, LocalDateTime createdAt) {
         Document document = new Document(template, Map.of("private", "input"));
         document.setStatus(status);
         document.setCreatedAt(createdAt);
-        documentRepository.save(document);
+        return documentRepository.saveAndFlush(document);
     }
 }

@@ -11,7 +11,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
-/** Local filesystem adapter; an S3-compatible adapter can implement the same contract later. */
+/** Explicit local filesystem storage adapter. */
 @Component
 @Profile("local-storage")
 public class LocalFileDocumentStorage implements DocumentStorage {
@@ -64,6 +64,8 @@ public class LocalFileDocumentStorage implements DocumentStorage {
         Path file = resolveKey(fileKey);
         try {
             return Files.readAllBytes(file);
+        } catch (NoSuchFileException exception) {
+            throw new DocumentObjectNotFoundException(fileKey, exception);
         } catch (IOException exception) {
             throw new DocumentStorageException("Could not read document object " + fileKey, exception);
         }
