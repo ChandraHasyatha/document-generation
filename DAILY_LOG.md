@@ -72,3 +72,13 @@
 - **Challenges and solutions:** The first full test run exposed the existing MySQL root authentication failure. The context-load test was isolated with test-scoped H2 and listener auto-start disabled, preserving production MySQL/RabbitMQ configuration and keeping the normal suite independent of external services.
 - **Git commit reference:** None.
 - **Next day's plan:** Integrate asynchronous PDF generation and output storage in later phases.
+
+## Day 8 — 2026-12-30
+
+- **Objectives:** Add persistence foundations for generated documents without changing existing template, synchronous PDF, or RabbitMQ flows.
+- **Work completed:** Added the `Document` JPA entity with a generated ID, required lazy many-to-one template association, structured request data stored using Hibernate JSON mapping, string-backed `QUEUED` / `RENDERING` / `READY` / `FAILED` status, optional output metadata, and created/finished timestamps. Added `DocumentStatus` and a `DocumentRepository` extending `JpaRepository<Document, Long>`. Creation initializes `createdAt` and defaults new records to `QUEUED`; finished/output fields remain unset until later processing.
+- **Files created or modified:** Added `src/main/java/com/growfin/document_generation/entity/Document.java`, `src/main/java/com/growfin/document_generation/entity/DocumentStatus.java`, `src/main/java/com/growfin/document_generation/repository/DocumentRepository.java`, and `src/test/java/com/growfin/document_generation/repository/DocumentRepositoryTest.java`. Updated `README.md` and this log. No database properties, controllers, services, RabbitMQ configuration, PDF generation, or storage integration were changed.
+- **Testing performed and actual results:** The repository test persisted and reloaded a document with its template, nested JSON object and array, default status, and creation timestamp using the test H2 database. `.\mvnw.cmd clean test` completed with **29 tests: 29 passed, 0 failures, 0 errors; BUILD SUCCESS** on Java 27.0.1.1. This does not constitute a live MySQL integration test.
+- **Design decisions:** `Map<String, Object>` represents the JSON object and `@JdbcTypeCode(SqlTypes.JSON)` maps it to a native `json` column on MySQL 8. Status uses `EnumType.STRING` to keep stored values readable. File metadata, error details, and finish time are nullable because they are not known at queue time. The template reference is lazy and non-optional.
+- **Git commit reference:** None.
+- **Next day's plan:** Connect persisted document records to the asynchronous generation lifecycle in a later milestone.

@@ -154,7 +154,8 @@ Docker Compose infrastructure for local RabbitMQ and SeaweedFS is present. A con
 - [x] RabbitMQ AMQP dependency, environment-based connection settings, and durable queue/exchange/binding configuration.
 - [x] RabbitMQ producer service and Mockito tests for publishing and failure handling.
 - [x] RabbitMQ consumer validates template references; bounded retries and durable dead-letter routing configured; Mockito unit tests pass.
-- [x] Latest full Maven suite: 28 passed, 0 failures, 0 errors; BUILD SUCCESS.
+- [x] Document persistence foundation: `Document` entity, `DocumentStatus` lifecycle enum, and `DocumentRepository`. Request data is mapped as a MySQL 8 JSON column; repository persistence and nested JSON round-trip are covered with H2.
+- [x] Latest full Maven suite: 29 passed, 0 failures, 0 errors; BUILD SUCCESS.
 - [ ] Live RabbitMQ integration verification, asynchronous PDF generation, and SeaweedFS storage integration.
 - [ ] Security/JWT flow.
 - [ ] Application container image and CI/CD.
