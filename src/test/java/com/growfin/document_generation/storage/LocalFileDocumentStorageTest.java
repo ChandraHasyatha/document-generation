@@ -23,5 +23,9 @@ class LocalFileDocumentStorageTest {
         assertThat(key).isEqualTo("documents/71.pdf");
         assertThat(repeatedKey).isEqualTo(key);
         assertThat(Files.readAllBytes(temporaryDirectory.resolve(key))).containsExactly(4, 5);
+        assertThat(storage.read(key)).containsExactly(4, 5);
+
+        storage.delete(key);
+        assertThat(Files.exists(temporaryDirectory.resolve(key))).isFalse();
     }
 }

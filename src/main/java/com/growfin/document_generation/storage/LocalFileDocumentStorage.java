@@ -5,12 +5,15 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.NoSuchFileException;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /** Local filesystem adapter; an S3-compatible adapter can implement the same contract later. */
 @Component
+@Profile("local-storage")
 public class LocalFileDocumentStorage implements DocumentStorage {
 
     private final Path storageRoot;
@@ -54,5 +57,36 @@ public class LocalFileDocumentStorage implements DocumentStorage {
                 // Best effort cleanup; storage failure is reported by the write/move operation above.
             }
         }
+    }
+
+    @Override
+    public byte[] read(String fileKey) {
+        Path file = resolveKey(fileKey);
+        try {
+            return Files.readAllBytes(file);
+        } catch (IOException exception) {
+            throw new DocumentStorageException("Could not read document object " + fileKey, exception);
+        }
+    }
+
+    @Override
+    public void delete(String fileKey) {
+        Path file = resolveKey(fileKey);
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException exception) {
+            throw new DocumentStorageException("Could not delete document object " + fileKey, exception);
+        }
+    }
+
+    private Path resolveKey(String fileKey) {
+        if (fileKey == null || fileKey.isBlank()) {
+            throw new IllegalArgumentException("fileKey must not be blank");
+        }
+        Path file = storageRoot.resolve(fileKey).normalize();
+        if (!file.startsWith(storageRoot)) {
+            throw new IllegalArgumentException("Invalid document storage key");
+        }
+        return file;
     }
 }

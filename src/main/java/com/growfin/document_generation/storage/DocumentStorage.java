@@ -4,4 +4,8 @@ package com.growfin.document_generation.storage;
 public interface DocumentStorage {
 
     String store(Long documentId, byte[] pdfBytes);
+
+    byte[] read(String fileKey);
+
+    void delete(String fileKey);
 }
