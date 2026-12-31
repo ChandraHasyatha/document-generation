@@ -1,6 +1,7 @@
 package com.growfin.document_generation.service;
 
 import com.growfin.document_generation.dto.DocumentGenerationMessage;
+import com.growfin.document_generation.dto.DocumentTemplateSnapshot;
 import com.growfin.document_generation.entity.DocTemplate;
 import com.growfin.document_generation.entity.Document;
 import com.growfin.document_generation.entity.DocumentStatus;
@@ -21,6 +22,7 @@ public class DocumentGenerationWorker {
     private final PdfPageCounter pdfPageCounter;
     private final DocumentStorage documentStorage;
     private final ObjectMapper objectMapper;
+    private final TemplateValidationService templateValidationService;
 
     public DocumentGenerationWorker(
             DocumentRepository documentRepository,
@@ -28,13 +30,15 @@ public class DocumentGenerationWorker {
             PdfRenderer pdfRenderer,
             PdfPageCounter pdfPageCounter,
             DocumentStorage documentStorage,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            TemplateValidationService templateValidationService) {
         this.documentRepository = documentRepository;
         this.templateRenderer = templateRenderer;
         this.pdfRenderer = pdfRenderer;
         this.pdfPageCounter = pdfPageCounter;
         this.documentStorage = documentStorage;
         this.objectMapper = objectMapper;
+        this.templateValidationService = templateValidationService;
     }
 
     public void process(DocumentGenerationMessage message) {
@@ -59,7 +63,20 @@ public class DocumentGenerationWorker {
             }
 
             String jsonData = objectMapper.writeValueAsString(document.getRequestData());
-            String renderedHtml = templateRenderer.render(template.getHtml(), template.getCss(), jsonData);
+            String html = template.getHtml();
+            String css = template.getCss();
+            var templateType = template.getType();
+            if (document.getTemplateSnapshot() != null) {
+                DocumentTemplateSnapshot snapshot = DocumentTemplateSnapshot.fromMap(document.getTemplateSnapshot());
+                if (!snapshot.templateId().equals(template.getId())) {
+                    throw new IllegalStateException("Document template snapshot does not match document " + documentId);
+                }
+                html = snapshot.html();
+                css = snapshot.css();
+                templateType = snapshot.type();
+            }
+            String preparedData = templateValidationService.validateAndPrepare(html, jsonData, templateType);
+            String renderedHtml = templateRenderer.render(html, css, preparedData);
             byte[] pdfBytes = pdfRenderer.renderToPdf(renderedHtml);
             int pages = pdfPageCounter.countPages(pdfBytes);
             String fileKey = documentStorage.store(documentId, pdfBytes);

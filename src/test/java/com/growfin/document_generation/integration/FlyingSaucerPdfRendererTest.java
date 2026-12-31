@@ -23,4 +23,11 @@ class FlyingSaucerPdfRendererTest {
     void rejectsEmptyRenderedHtml() {
         assertThrows(PdfRenderingException.class, () -> renderer.renderToPdf(" "));
     }
+
+    @Test
+    void wrapsPdfConversionFailuresWithoutLeakingRendererExceptions() {
+        PdfRenderingException failure = assertThrows(PdfRenderingException.class,
+                () -> renderer.renderToPdf("<html><body><p>broken</body></html>"));
+        assertTrue(failure.getMessage().contains("Could not convert rendered HTML to PDF"));
+    }
 }

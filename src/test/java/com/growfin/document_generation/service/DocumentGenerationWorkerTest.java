@@ -1,6 +1,9 @@
 package com.growfin.document_generation.service;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
@@ -9,6 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.growfin.document_generation.dto.DocumentGenerationMessage;
+import com.growfin.document_generation.dto.DocumentTemplateSnapshot;
 import com.growfin.document_generation.entity.DocTemplate;
 import com.growfin.document_generation.entity.Document;
 import com.growfin.document_generation.entity.DocumentStatus;
@@ -49,6 +53,9 @@ class DocumentGenerationWorkerTest {
     @Mock
     private DocumentStorage documentStorage;
 
+    @Mock
+    private TemplateValidationService templateValidationService;
+
     private DocumentGenerationWorker worker;
     private DocumentGenerationMessage message;
     private Document document;
@@ -56,7 +63,10 @@ class DocumentGenerationWorkerTest {
     @BeforeEach
     void setUp() {
         worker = new DocumentGenerationWorker(
-                documentRepository, templateRenderer, pdfRenderer, pdfPageCounter, documentStorage, new ObjectMapper());
+                documentRepository, templateRenderer, pdfRenderer, pdfPageCounter, documentStorage, new ObjectMapper(),
+                templateValidationService);
+        org.mockito.Mockito.lenient().when(templateValidationService.validateAndPrepare(any(), any(), any()))
+                .thenAnswer(invocation -> invocation.getArgument(1));
         message = new DocumentGenerationMessage(
                 UUID.randomUUID(), TEMPLATE_ID, Instant.parse("2026-12-30T00:00:00Z"),
                 Map.of("documentId", DOCUMENT_ID.toString()));
@@ -94,6 +104,32 @@ class DocumentGenerationWorkerTest {
                 eq(DOCUMENT_ID), eq("documents/71.pdf"), eq((long) PDF_BYTES.length), eq(2), any(),
                 eq(DocumentStatus.RENDERING), eq(DocumentStatus.READY));
         verify(documentRepository, never()).markFailed(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void rendersSavedSnapshotEvenWhenCurrentTemplateContentHasChanged() {
+        document.getTemplate().setHtml("<h1>current template v2</h1>");
+        document.getTemplate().setCss("h1 { color: blue; }");
+        document.setTemplateSnapshot(new DocumentTemplateSnapshot(
+                TEMPLATE_ID, 1, "Invoice", TemplateType.INVOICE,
+                "<h1>snapshot template v1</h1>", "h1 { color: black; }", "{}",
+                java.time.LocalDateTime.parse("2026-12-30T10:00:00")).toMap());
+        when(documentRepository.claimForRendering(
+                DOCUMENT_ID, DocumentStatus.QUEUED, DocumentStatus.FAILED, DocumentStatus.RENDERING)).thenReturn(1);
+        when(documentRepository.findWithTemplateById(DOCUMENT_ID)).thenReturn(Optional.of(document));
+        when(templateRenderer.render("<h1>snapshot template v1</h1>", "h1 { color: black; }", "{\"number\":\"INV-71\"}"))
+                .thenReturn("<html>snapshot output</html>");
+        when(pdfRenderer.renderToPdf("<html>snapshot output</html>")).thenReturn(PDF_BYTES);
+        when(pdfPageCounter.countPages(PDF_BYTES)).thenReturn(1);
+        when(documentStorage.store(DOCUMENT_ID, PDF_BYTES)).thenReturn("documents/71.pdf");
+        when(documentRepository.markReady(
+                eq(DOCUMENT_ID), eq("documents/71.pdf"), eq((long) PDF_BYTES.length), eq(1), any(),
+                eq(DocumentStatus.RENDERING), eq(DocumentStatus.READY))).thenReturn(1);
+
+        worker.process(message);
+
+        verify(templateRenderer).render(
+                "<h1>snapshot template v1</h1>", "h1 { color: black; }", "{\"number\":\"INV-71\"}");
     }
 
     @Test
@@ -183,5 +219,89 @@ class DocumentGenerationWorkerTest {
         assertThrows(IllegalArgumentException.class, () -> worker.process(invalid));
 
         verify(documentRepository, never()).claimForRendering(any(), any(), any(), any());
+    }
+
+    @Test
+    void rejectsNullMessagesAndInvalidDocumentIds() {
+        assertThrows(IllegalArgumentException.class, () -> worker.process(null));
+        var nullMetadata = new DocumentGenerationMessage(UUID.randomUUID(), TEMPLATE_ID, Instant.now(), null);
+        var zeroId = new DocumentGenerationMessage(UUID.randomUUID(), TEMPLATE_ID, Instant.now(), Map.of("documentId", "0"));
+        assertThrows(IllegalArgumentException.class, () -> worker.process(nullMetadata));
+        assertThrows(IllegalArgumentException.class, () -> worker.process(zeroId));
+        verify(documentRepository, never()).claimForRendering(any(), any(), any(), any());
+    }
+
+    @Test
+    void rejectsUnclaimedNonterminalDocumentsAndTemplateMismatches() {
+        when(documentRepository.claimForRendering(DOCUMENT_ID, DocumentStatus.QUEUED, DocumentStatus.FAILED, DocumentStatus.RENDERING)).thenReturn(0);
+        when(documentRepository.findWithTemplateById(DOCUMENT_ID)).thenReturn(Optional.of(document));
+        assertThrows(IllegalStateException.class, () -> worker.process(message));
+
+        when(documentRepository.claimForRendering(DOCUMENT_ID, DocumentStatus.QUEUED, DocumentStatus.FAILED, DocumentStatus.RENDERING)).thenReturn(1);
+        DocTemplate different = new DocTemplate("Other", TemplateType.INVOICE, "<p/>", "", "{}");
+        different.setId(99L);
+        document.setTemplate(different);
+        assertThrows(IllegalArgumentException.class, () -> worker.process(message));
+        verify(documentRepository, org.mockito.Mockito.atLeastOnce()).markFailed(eq(DOCUMENT_ID), any(), any(),
+                eq(DocumentStatus.RENDERING), eq(DocumentStatus.FAILED));
+    }
+
+    @Test
+    void marksSnapshotMismatchAndCompletionRaceAsFailures() {
+        document.setTemplateSnapshot(new DocumentTemplateSnapshot(99L, 1, "Other", TemplateType.INVOICE,
+                "<p/>", "", "{}", java.time.LocalDateTime.now()).toMap());
+        when(documentRepository.claimForRendering(DOCUMENT_ID, DocumentStatus.QUEUED, DocumentStatus.FAILED, DocumentStatus.RENDERING)).thenReturn(1);
+        when(documentRepository.findWithTemplateById(DOCUMENT_ID)).thenReturn(Optional.of(document));
+        when(documentRepository.markFailed(eq(DOCUMENT_ID), any(), any(), eq(DocumentStatus.RENDERING), eq(DocumentStatus.FAILED))).thenReturn(1);
+        assertThrows(IllegalStateException.class, () -> worker.process(message));
+
+        document.setTemplateSnapshot(null);
+        when(templateRenderer.render(any(), any(), any())).thenReturn("<html/>");
+        when(pdfRenderer.renderToPdf(any())).thenReturn(PDF_BYTES);
+        when(pdfPageCounter.countPages(PDF_BYTES)).thenReturn(1);
+        when(documentStorage.store(DOCUMENT_ID, PDF_BYTES)).thenReturn("documents/71.pdf");
+        when(documentRepository.markReady(eq(DOCUMENT_ID), any(), any(), any(), any(), any(), any())).thenReturn(0);
+        assertThrows(IllegalStateException.class, () -> worker.process(message));
+        verify(documentRepository, org.mockito.Mockito.atLeast(2)).markFailed(eq(DOCUMENT_ID), any(), any(),
+                eq(DocumentStatus.RENDERING), eq(DocumentStatus.FAILED));
+    }
+
+    @Test
+    void claimedDocumentMissingFromRepositoryIsFailedAndPropagated() {
+        when(documentRepository.claimForRendering(DOCUMENT_ID, DocumentStatus.QUEUED, DocumentStatus.FAILED, DocumentStatus.RENDERING)).thenReturn(1);
+        when(documentRepository.findWithTemplateById(DOCUMENT_ID)).thenReturn(Optional.empty());
+        when(documentRepository.markFailed(eq(DOCUMENT_ID), any(), any(), eq(DocumentStatus.RENDERING), eq(DocumentStatus.FAILED))).thenReturn(1);
+        assertThrows(IllegalArgumentException.class, () -> worker.process(message));
+        verify(documentRepository).markFailed(eq(DOCUMENT_ID), org.mockito.ArgumentMatchers.contains("was not found"), any(),
+                eq(DocumentStatus.RENDERING), eq(DocumentStatus.FAILED));
+    }
+
+    @Test
+    void usesExceptionTypeWhenFailureHasNoMessageAndKeepsStatusUpdateFailureSuppressed() {
+        when(documentRepository.claimForRendering(DOCUMENT_ID, DocumentStatus.QUEUED, DocumentStatus.FAILED, DocumentStatus.RENDERING)).thenReturn(1);
+        when(documentRepository.findWithTemplateById(DOCUMENT_ID)).thenReturn(Optional.of(document));
+        when(templateRenderer.render(any(), any(), any())).thenThrow(new IllegalStateException());
+        when(documentRepository.markFailed(eq(DOCUMENT_ID), eq("IllegalStateException"), any(),
+                eq(DocumentStatus.RENDERING), eq(DocumentStatus.FAILED))).thenReturn(0);
+
+        IllegalStateException failure = assertThrows(IllegalStateException.class, () -> worker.process(message));
+
+        assertEquals(1, failure.getSuppressed().length);
+        assertTrue(failure.getSuppressed()[0].getMessage().toLowerCase().contains("could not update"));
+    }
+
+    @Test
+    void preservesFailureWhenStatusUpdateThrows() {
+        RuntimeException persistenceFailure = new IllegalStateException("database write failed");
+        when(documentRepository.claimForRendering(DOCUMENT_ID, DocumentStatus.QUEUED, DocumentStatus.FAILED, DocumentStatus.RENDERING)).thenReturn(1);
+        when(documentRepository.findWithTemplateById(DOCUMENT_ID)).thenReturn(Optional.of(document));
+        when(templateRenderer.render(any(), any(), any())).thenThrow(new IllegalArgumentException("template failed"));
+        when(documentRepository.markFailed(eq(DOCUMENT_ID), eq("template failed"), any(),
+                eq(DocumentStatus.RENDERING), eq(DocumentStatus.FAILED))).thenThrow(persistenceFailure);
+
+        IllegalArgumentException original = assertThrows(IllegalArgumentException.class, () -> worker.process(message));
+
+        assertEquals(1, original.getSuppressed().length);
+        assertSame(persistenceFailure, original.getSuppressed()[0]);
     }
 }

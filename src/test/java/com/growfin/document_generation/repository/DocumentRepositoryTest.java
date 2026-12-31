@@ -78,9 +78,9 @@ class DocumentRepositoryTest {
         otherTemplate.setStatus(DocumentStatus.FAILED);
         documentRepository.saveAndFlush(otherTemplate);
 
-        var all = documentRepository.findHistory(null, null,
+        var all = documentRepository.findHistory(null, null, null, null,
                 PageRequest.of(0, 2, Sort.by(Sort.Direction.DESC, "createdAt")));
-        var filtered = documentRepository.findHistory(DocumentStatus.READY, firstTemplate.getId(),
+        var filtered = documentRepository.findHistory(DocumentStatus.READY, firstTemplate.getId(), null, null,
                 PageRequest.of(0, 1, Sort.by(Sort.Direction.DESC, "createdAt")));
 
         assertThat(all.getContent()).extracting(Document::getId)
@@ -93,9 +93,43 @@ class DocumentRepositoryTest {
 
     @Test
     void historyQueryReturnsEmptyPageWhenNoDocumentsMatch() {
-        var result = documentRepository.findHistory(DocumentStatus.FAILED, 9999L, PageRequest.of(0, 10));
+        var result = documentRepository.findHistory(DocumentStatus.FAILED, 9999L, null, null, PageRequest.of(0, 10));
         assertThat(result.getContent()).isEmpty();
         assertThat(result.getTotalElements()).isZero();
         assertThat(result.getTotalPages()).isZero();
+    }
+
+    @Test
+    void filtersCreatedAtUsingInclusiveCalendarDatesAndCombinesExistingFilters() {
+        DocTemplate firstTemplate = docTemplateRepository.saveAndFlush(
+                new DocTemplate("Date history one", TemplateType.INVOICE, "<p/>", "", "{}"));
+        DocTemplate secondTemplate = docTemplateRepository.saveAndFlush(
+                new DocTemplate("Date history two", TemplateType.INVOICE, "<p/>", "", "{}"));
+        Document startBoundary = saveAt(firstTemplate, DocumentStatus.READY, LocalDateTime.of(2026, 1, 2, 0, 0));
+        Document endBoundary = saveAt(firstTemplate, DocumentStatus.READY, LocalDateTime.of(2026, 1, 2, 23, 59, 59));
+        saveAt(firstTemplate, DocumentStatus.READY, LocalDateTime.of(2026, 1, 3, 0, 0));
+        Document otherTemplateDocument = saveAt(
+                secondTemplate, DocumentStatus.FAILED, LocalDateTime.of(2026, 1, 2, 12, 0));
+
+        var allOnDate = documentRepository.findHistory(null, null,
+                LocalDateTime.of(2026, 1, 2, 0, 0), LocalDateTime.of(2026, 1, 3, 0, 0),
+                PageRequest.of(0, 10));
+        var combined = documentRepository.findHistory(DocumentStatus.READY, firstTemplate.getId(),
+                LocalDateTime.of(2026, 1, 2, 0, 0), LocalDateTime.of(2026, 1, 3, 0, 0),
+                PageRequest.of(0, 10));
+
+        assertThat(allOnDate.getContent()).extracting(Document::getId)
+                .containsExactlyInAnyOrder(startBoundary.getId(), endBoundary.getId(), otherTemplateDocument.getId());
+        assertThat(allOnDate.getTotalElements()).isEqualTo(3);
+        assertThat(combined.getContent()).extracting(Document::getId)
+                .containsExactlyInAnyOrder(startBoundary.getId(), endBoundary.getId());
+        assertThat(combined.getTotalElements()).isEqualTo(2);
+    }
+
+    private Document saveAt(DocTemplate template, DocumentStatus status, LocalDateTime createdAt) {
+        Document document = new Document(template, Map.of("n", 1));
+        document.setStatus(status);
+        document.setCreatedAt(createdAt);
+        return documentRepository.saveAndFlush(document);
     }
 }

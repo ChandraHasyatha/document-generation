@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react';
+import axios from 'axios';
+import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ActionIcon, Button, Card, Group, Modal, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Title, Tooltip } from '@mantine/core';
+import { ActionIcon, Alert, Button, Card, Group, Modal, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Title, Tooltip } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import { IconEye, IconPencil, IconPlus, IconTrash } from '@tabler/icons-react';
 import { templatesApi } from '../features/templates/api';
+import { templatePresets, type TemplatePresetName } from '../features/templates/presets';
 import type { Template, TemplateInput, TemplateType } from '../types/api';
 import { getErrorMessage } from '../lib/errors';
-import { parseJsonObject } from '../lib/json';
+import { formatJsonObject, parseJsonObject } from '../lib/json';
 import { EmptyPanel, ErrorPanel, LoadingPanel } from '../components/StatePanel';
 
 const blankTemplate: TemplateInput = { name: '', type: 'INVOICE', html: '<h1>Invoice {{number}}</h1>', css: 'body { font-family: sans-serif; }', sampleData: '{\n  "number": "INV-1001"\n}' };
@@ -32,35 +34,157 @@ export function TemplatesPage() {
     {templates.isPending ? <LoadingPanel label="Loading templates…" /> : templates.isError ? <ErrorPanel message={getErrorMessage(templates.error)} onRetry={() => void templates.refetch()} /> : templates.data.length === 0 ? <EmptyPanel title="No templates yet" detail="Create your first HTML template to start generating documents." action={<Button onClick={() => setFormOpen(true)}>Create template</Button>} /> : <Card withBorder radius="md" p={0}><Table.ScrollContainer minWidth={700}><Table verticalSpacing="md" highlightOnHover><Table.Thead><Table.Tr><Table.Th>Name</Table.Th><Table.Th>Type</Table.Th><Table.Th>Updated</Table.Th><Table.Th ta="right">Actions</Table.Th></Table.Tr></Table.Thead><Table.Tbody>{templates.data.map((template) => <Table.Tr key={template.id}><Table.Td><Text fw={600}>{template.name}</Text><Text size="xs" c="dimmed">ID {template.id}</Text></Table.Td><Table.Td>{template.type}</Table.Td><Table.Td>{new Date(template.updatedAt).toLocaleDateString()}</Table.Td><Table.Td><Group justify="end" gap="xs"><Tooltip label="Preview PDF"><ActionIcon variant="subtle" aria-label={`Preview ${template.name}`} onClick={() => setPreview(template)}><IconEye size={17} /></ActionIcon></Tooltip><Tooltip label="Edit"><ActionIcon variant="subtle" aria-label={`Edit ${template.name}`} onClick={() => { setEditing(template); setFormOpen(true); }}><IconPencil size={17} /></ActionIcon></Tooltip><Tooltip label="Delete"><ActionIcon variant="subtle" color="red" aria-label={`Delete ${template.name}`} loading={remove.isPending} onClick={() => { if (window.confirm(`Delete template “${template.name}”?`)) remove.mutate(template.id); }}><IconTrash size={17} /></ActionIcon></Tooltip></Group></Table.Td></Table.Tr>)}</Table.Tbody></Table></Table.ScrollContainer></Card>}
     {(create.isError || update.isError || remove.isError) && <Text c="red">{getErrorMessage(create.error ?? update.error ?? remove.error)}</Text>}
     <Modal opened={formOpen} onClose={() => { setFormOpen(false); setEditing(null); }} title={editing ? 'Edit template' : 'Create template'} size="xl" centered>
-      <TemplateEditor initial={editing ? { name: editing.name, type: editing.type, html: editing.html, css: editing.css, sampleData: editing.sampleData } : blankTemplate} busy={create.isPending || update.isPending} onSave={save} />
+      <TemplateEditor initial={editing ? { name: editing.name, type: editing.type, html: editing.html, css: editing.css, sampleData: editing.sampleData } : blankTemplate} busy={create.isPending || update.isPending} onSave={save} showPresets={!editing} />
     </Modal>
     <TemplatePreview template={preview} onClose={() => setPreview(null)} />
   </Stack>;
 }
 
-function TemplateEditor({ initial, busy, onSave }: { initial: TemplateInput; busy: boolean; onSave: (value: TemplateInput) => void }) {
+export function TemplateEditor({ initial, busy, onSave, showPresets = false }: { initial: TemplateInput; busy: boolean; onSave: (value: TemplateInput) => void; showPresets?: boolean }) {
   const [value, setValue] = useState(initial);
-  const [error, setError] = useState('');
-  useEffect(() => { setValue(initial); setError(''); }, [initial]);
+  const [selectedPreset, setSelectedPreset] = useState<string | null>(null);
+  const [draftError, setDraftError] = useState('');
+  const [draftStatus, setDraftStatus] = useState<'waiting' | 'loading' | 'success' | 'error'>('waiting');
+  const [pdfUrl, setPdfUrl] = useState('');
+  const currentPdfUrl = useRef<string | null>(null);
+  const [jsonError, setJsonError] = useState('');
+  useEffect(() => {
+    setValue(initial);
+    setSelectedPreset(null);
+    setJsonError(jsonValidationMessage(initial.sampleData));
+  }, [initial.name, initial.type, initial.html, initial.css, initial.sampleData]);
   const set = (key: keyof TemplateInput, next: string) => setValue((current) => ({ ...current, [key]: next }));
+
+  function clearPdf() {
+    if (currentPdfUrl.current) URL.revokeObjectURL(currentPdfUrl.current);
+    currentPdfUrl.current = null;
+    setPdfUrl('');
+  }
+
+  useEffect(() => () => {
+    if (currentPdfUrl.current) URL.revokeObjectURL(currentPdfUrl.current);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    clearPdf();
+    setDraftError('');
+    setDraftStatus('waiting');
+
+    let data: Record<string, unknown>;
+    try {
+      data = parseJsonObject(value.sampleData);
+      setJsonError('');
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : 'The sample data must be a JSON object.';
+      setJsonError(message);
+      setDraftError(message);
+      setDraftStatus('error');
+      return () => { cancelled = true; controller.abort(); };
+    }
+
+    if (!value.html.trim()) {
+      const message = 'HTML template is required for preview.';
+      setDraftError(message);
+      setDraftStatus('error');
+      return () => { cancelled = true; controller.abort(); };
+    }
+
+    const timer = window.setTimeout(() => {
+      setDraftStatus('loading');
+      void templatesApi.previewDraft({ html: value.html, css: value.css, data }, controller.signal)
+        .then((blob) => {
+          if (cancelled) return;
+          const url = URL.createObjectURL(blob);
+          currentPdfUrl.current = url;
+          setPdfUrl(url);
+          setDraftError('');
+          setDraftStatus('success');
+        })
+        .catch(async (cause: unknown) => {
+          if (cancelled || controller.signal.aborted) return;
+          const message = await getDraftPreviewErrorMessage(cause);
+          if (cancelled) return;
+          setDraftError(message);
+          setDraftStatus('error');
+        });
+    }, 600);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [value.html, value.css, value.sampleData]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     try {
       parseJsonObject(value.sampleData);
-      setError('');
+      setJsonError('');
       onSave(value);
-    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Sample data is not valid JSON.'); }
+    } catch (caught) { setJsonError(caught instanceof Error ? caught.message : 'Sample data is not valid JSON.'); }
+  }
+
+  function applyPreset(name: string | null) {
+    setSelectedPreset(name);
+    if (name === 'INVOICE' || name === 'CERTIFICATE') {
+      const preset = templatePresets[name as TemplatePresetName];
+      setValue(preset);
+      setJsonError('');
+    }
   }
 
   return <form onSubmit={submit}><Stack>
+    {showPresets && <Select label="Starting preset" description="Choose a ready-to-edit invoice or certificate design." placeholder="Choose a preset" data={[{ value: 'INVOICE', label: 'Professional invoice' }, { value: 'CERTIFICATE', label: 'Certificate of achievement' }]} value={selectedPreset} onChange={applyPreset} />}
     <SimpleGrid cols={{ base: 1, sm: 2 }}><TextInput label="Template name" value={value.name} onChange={(event: ChangeEvent<HTMLInputElement>) => set('name', event.currentTarget.value)} required maxLength={255} /><Select label="Type" data={[{ value: 'INVOICE', label: 'Invoice' }, { value: 'CERTIFICATE', label: 'Certificate' }]} value={value.type} onChange={(next: string | null) => { if (next) setValue((current) => ({ ...current, type: next as TemplateType })); }} /></SimpleGrid>
-    <Textarea label="HTML template" description="Use Mustache placeholders such as {{number}}." minRows={8} autosize value={value.html} onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set('html', event.currentTarget.value)} required />
-    <Textarea label="CSS" minRows={3} autosize value={value.css} onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set('css', event.currentTarget.value)} />
-    <Textarea label="Sample data (JSON object)" minRows={5} autosize value={value.sampleData} onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set('sampleData', event.currentTarget.value)} required />
-    {error && <Text c="red" size="sm">{error}</Text>}
-    <Group justify="end"><Button type="submit" loading={busy}>{initial.name ? 'Save changes' : 'Create template'}</Button></Group>
+    <SimpleGrid cols={{ base: 1, sm: 2 }} className="template-code-grid">
+      <Textarea label="HTML template" description="Use well-formed XHTML and Mustache placeholders such as {{number}}." minRows={12} autosize value={value.html} onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set('html', event.currentTarget.value)} required className="template-code-editor" />
+      <Textarea label="CSS" description="Styles applied to the generated PDF." minRows={12} autosize value={value.css} onChange={(event: ChangeEvent<HTMLTextAreaElement>) => set('css', event.currentTarget.value)} className="template-code-editor" />
+    </SimpleGrid>
+    <SimpleGrid cols={{ base: 1, sm: 2 }} className="template-preview-grid">
+      <Stack gap="xs">
+        <Group justify="space-between" align="end"><Text fw={600}>Sample data</Text><Button variant="light" size="xs" onClick={() => {
+          try { set('sampleData', formatJsonObject(value.sampleData)); setJsonError(''); }
+          catch (caught) { setJsonError(caught instanceof Error ? caught.message : 'The value must be valid JSON.'); }
+        }} disabled={Boolean(jsonError)}>Format JSON</Button></Group>
+        <Textarea aria-label="Sample data (JSON object)" description="Use an object; syntax is checked as you type." minRows={12} autosize value={value.sampleData} onChange={(event: ChangeEvent<HTMLTextAreaElement>) => {
+          const next = event.currentTarget.value;
+          set('sampleData', next);
+          setJsonError(jsonValidationMessage(next));
+        }} required error={jsonError || undefined} aria-invalid={Boolean(jsonError)} />
+      </Stack>
+      <Stack gap="xs">
+        <Text fw={600}>Live PDF preview</Text>
+        <Text size="sm" c={draftStatus === 'error' ? 'red' : 'dimmed'} role="status">
+          {draftStatus === 'waiting' && 'Preview updates after you pause editing.'}
+          {draftStatus === 'loading' && 'Generating draft preview…'}
+          {draftStatus === 'success' && 'Preview is up to date.'}
+          {draftStatus === 'error' && draftError}
+        </Text>
+        {draftStatus === 'loading' && <Alert color="blue" title="Rendering">Building a PDF from the current unsaved draft.</Alert>}
+        {pdfUrl && <iframe className="pdf-preview draft-pdf-preview" title="Live draft PDF preview" src={pdfUrl} />}
+      </Stack>
+    </SimpleGrid>
+    <Group justify="end"><Button type="submit" loading={busy} disabled={Boolean(jsonError) || !value.name.trim() || !value.html.trim()}>{initial.name ? 'Save changes' : 'Create template'}</Button></Group>
   </Stack></form>;
+}
+
+function jsonValidationMessage(value: string): string {
+  try { parseJsonObject(value); return ''; }
+  catch (caught) { return caught instanceof Error ? caught.message : 'The value must be valid JSON.'; }
+}
+
+async function getDraftPreviewErrorMessage(error: unknown): Promise<string> {
+  if (axios.isAxiosError(error) && error.response?.data instanceof Blob) {
+    try {
+      const body = JSON.parse(await error.response.data.text()) as { message?: string; fieldErrors?: Record<string, string> };
+      const details = Object.values(body.fieldErrors ?? {}).join(' ');
+      return details ? `${body.message ?? 'Template validation failed.'} ${details}` : body.message ?? 'Template validation failed.';
+    } catch { return getErrorMessage(error, 'Draft PDF preview failed.'); }
+  }
+  return getErrorMessage(error, 'Draft PDF preview failed.');
 }
 
 function TemplatePreview({ template, onClose }: { template: Template | null; onClose: () => void }) {

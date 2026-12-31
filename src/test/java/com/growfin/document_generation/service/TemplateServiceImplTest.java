@@ -15,6 +15,7 @@ import com.growfin.document_generation.exception.DuplicateTemplateNameException;
 import com.growfin.document_generation.exception.TemplateNotFoundException;
 import com.growfin.document_generation.repository.DocTemplateRepository;
 import java.util.Optional;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -27,11 +28,17 @@ class TemplateServiceImplTest {
     @Mock
     private DocTemplateRepository templateRepository;
 
+    @Mock
+    private TemplateVersionService templateVersionService;
+
+    @Mock
+    private TemplateValidationService templateValidationService;
+
     private TemplateServiceImpl templateService;
 
     @BeforeEach
     void setUp() {
-        templateService = new TemplateServiceImpl(templateRepository);
+        templateService = new TemplateServiceImpl(templateRepository, templateVersionService, templateValidationService);
     }
 
     @Test
@@ -50,6 +57,7 @@ class TemplateServiceImplTest {
         assertEquals("Invoice", response.name());
         assertEquals(TemplateType.INVOICE, response.type());
         verify(templateRepository).saveAndFlush(any(DocTemplate.class));
+        verify(templateVersionService).createNextVersion(any(DocTemplate.class));
     }
 
     @Test
@@ -70,6 +78,32 @@ class TemplateServiceImplTest {
     }
 
     @Test
+    void listsAllTemplatesAsResponseDtos() {
+        DocTemplate invoice = template("Invoice");
+        invoice.setId(7L);
+        when(templateRepository.findAll()).thenReturn(List.of(invoice));
+
+        var result = templateService.getAllTemplates();
+
+        assertEquals(1, result.size());
+        assertEquals(7L, result.getFirst().id());
+        assertEquals("Invoice", result.getFirst().name());
+    }
+
+    @Test
+    void getsExistingTemplateAsResponseDto() {
+        DocTemplate invoice = template("Invoice");
+        invoice.setId(7L);
+        when(templateRepository.findById(7L)).thenReturn(Optional.of(invoice));
+
+        TemplateResponse result = templateService.getTemplateById(7L);
+
+        assertEquals(7L, result.id());
+        assertEquals("Invoice", result.name());
+        assertEquals(TemplateType.INVOICE, result.type());
+    }
+
+    @Test
     void updateTemplateRejectsNameUsedByAnotherTemplate() {
         DocTemplate existing = new DocTemplate("Old name", TemplateType.INVOICE, "<html/>", "", "{}");
         existing.setId(7L);
@@ -83,6 +117,33 @@ class TemplateServiceImplTest {
     }
 
     @Test
+    void updatesExistingTemplateAndAppendsVersion() {
+        DocTemplate existing = template("Invoice old");
+        existing.setId(7L);
+        TemplateRequest request = validRequest("Invoice revised");
+        when(templateRepository.findById(7L)).thenReturn(Optional.of(existing));
+
+        TemplateResponse result = templateService.updateTemplate(7L, request);
+
+        assertEquals("Invoice revised", result.name());
+        assertEquals(request.html(), result.html());
+        assertEquals(request.css(), result.css());
+        verify(templateValidationService).validateAndPrepare(request.html(), request.sampleData(), request.type());
+        verify(templateVersionService).createNextVersion(existing);
+    }
+
+    @Test
+    void deletesExistingTemplate() {
+        DocTemplate existing = template("Invoice");
+        existing.setId(7L);
+        when(templateRepository.findById(7L)).thenReturn(Optional.of(existing));
+
+        templateService.deleteTemplate(7L);
+
+        verify(templateRepository).delete(existing);
+    }
+
+    @Test
     void deleteTemplateRejectsMissingTemplate() {
         when(templateRepository.findById(99L)).thenReturn(Optional.empty());
 
@@ -93,5 +154,9 @@ class TemplateServiceImplTest {
 
     private TemplateRequest validRequest(String name) {
         return new TemplateRequest(name, TemplateType.INVOICE, "<html><body>Invoice</body></html>", "", "{\"number\":\"INV-1\"}");
+    }
+
+    private DocTemplate template(String name) {
+        return new DocTemplate(name, TemplateType.INVOICE, "<html><body>Invoice</body></html>", "", "{}");
     }
 }

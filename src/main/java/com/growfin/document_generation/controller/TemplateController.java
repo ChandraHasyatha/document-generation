@@ -2,6 +2,7 @@ package com.growfin.document_generation.controller;
 
 import com.growfin.document_generation.dto.TemplateRequest;
 import com.growfin.document_generation.dto.TemplateResponse;
+import com.growfin.document_generation.dto.DraftTemplatePreviewRequest;
 import com.growfin.document_generation.service.DocumentGenerationService;
 import com.growfin.document_generation.service.TemplateService;
 import jakarta.validation.Valid;
@@ -60,12 +61,24 @@ public class TemplateController {
         return ResponseEntity.noContent().build();
     }
 
-    @PostMapping(value = "/{id}/pdf", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_PDF_VALUE)
+    @PostMapping(value = "/{id:\\d+}/pdf", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_PDF_VALUE)
     public ResponseEntity<byte[]> generatePdf(@PathVariable Long id, @RequestBody JsonNode data) {
         byte[] pdf = documentGenerationService.generatePdf(id, data.toString());
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"template-" + id + ".pdf\"")
+                .body(pdf);
+    }
+
+    @PostMapping(value = "/preview/pdf", consumes = MediaType.APPLICATION_JSON_VALUE,
+            produces = MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> previewDraft(@Valid @RequestBody DraftTemplatePreviewRequest request) {
+        byte[] pdf = documentGenerationService.generateDraftPdf(
+                request.html(), request.css(), request.data().toString());
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"draft-preview.pdf\"")
                 .body(pdf);
     }
 }

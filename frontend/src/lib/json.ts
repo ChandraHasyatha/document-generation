@@ -13,3 +13,7 @@ export function parseJsonObject(value: string, requireNonEmpty = false): Record<
   }
   return parsed as Record<string, unknown>;
 }
+
+export function formatJsonObject(value: string): string {
+  return JSON.stringify(parseJsonObject(value), null, 2);
+}

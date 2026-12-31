@@ -6,6 +6,8 @@ export interface DocumentFilters {
   size: number;
   status?: DocumentStatus;
   templateId?: number;
+  startDate?: string;
+  endDate?: string;
 }
 
 export const documentsApi = {

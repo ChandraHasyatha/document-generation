@@ -12,7 +12,10 @@ body { margin: 0; min-width: 320px; min-height: 100vh; background: #f5f7fb; }
 .sidebar-note { background: #f5f7fb; }
 .metric-card { min-height: 104px; }
 .pdf-preview { width: 100%; height: min(65vh, 700px); border: 1px solid #e2e5ec; border-radius: 8px; background: #f0f0f0; }
+.template-code-editor textarea, .template-preview-grid textarea { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.875rem; }
+.draft-pdf-preview { min-height: 420px; }
 
 @media (max-width: 48em) {
   .page-wrap { padding-bottom: 32px; }
+  .draft-pdf-preview { min-height: 320px; }
 }

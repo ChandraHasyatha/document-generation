@@ -51,3 +51,10 @@ class TestResizeObserver implements ResizeObserver {
 globalThis.ResizeObserver = TestResizeObserver;
 
 Element.prototype.scrollIntoView = (): void => {};
+
+let nextBlobUrl = 0;
+Object.defineProperty(URL, 'createObjectURL', {
+  configurable: true,
+  value: (): string => `blob:test-${++nextBlobUrl}`,
+});
+Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: (): void => {} });

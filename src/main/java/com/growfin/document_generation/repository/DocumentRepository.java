@@ -16,20 +16,26 @@ import org.springframework.transaction.annotation.Transactional;
 /** Persistence operations for document generation records. */
 public interface DocumentRepository extends JpaRepository<Document, Long> {
 
-    /** Returns document history with optional status and template filters. */
+    /** Returns document history with optional status, template, and inclusive date filters. */
     @Query(value = """
             select document from Document document
              where (:status is null or document.status = :status)
                and (:templateId is null or document.template.id = :templateId)
+               and (:startDateTime is null or document.createdAt >= :startDateTime)
+               and (:endDateExclusive is null or document.createdAt < :endDateExclusive)
             """,
             countQuery = """
             select count(document) from Document document
              where (:status is null or document.status = :status)
                and (:templateId is null or document.template.id = :templateId)
+               and (:startDateTime is null or document.createdAt >= :startDateTime)
+               and (:endDateExclusive is null or document.createdAt < :endDateExclusive)
             """)
     Page<Document> findHistory(
             @Param("status") DocumentStatus status,
             @Param("templateId") Long templateId,
+            @Param("startDateTime") LocalDateTime startDateTime,
+            @Param("endDateExclusive") LocalDateTime endDateExclusive,
             Pageable pageable);
 
     @EntityGraph(attributePaths = "template")

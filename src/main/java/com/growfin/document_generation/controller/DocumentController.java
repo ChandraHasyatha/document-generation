@@ -5,12 +5,14 @@ import com.growfin.document_generation.dto.DocumentCreationResponse;
 import com.growfin.document_generation.dto.DocumentDetailsResponse;
 import com.growfin.document_generation.dto.DocumentHistoryResponse;
 import com.growfin.document_generation.dto.DocumentPdfDownload;
+import com.growfin.document_generation.dto.DocumentTemplateSnapshot;
 import com.growfin.document_generation.entity.DocumentStatus;
 import com.growfin.document_generation.service.DocumentCreationService;
 import com.growfin.document_generation.service.DocumentHistoryService;
 import com.growfin.document_generation.service.DocumentReadService;
 import jakarta.validation.Valid;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -51,13 +53,20 @@ public class DocumentController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) DocumentStatus status,
-            @RequestParam(required = false) Long templateId) {
-        return ResponseEntity.ok(documentHistoryService.findHistory(page, size, status, templateId));
+            @RequestParam(required = false) Long templateId,
+            @RequestParam(required = false) LocalDate startDate,
+            @RequestParam(required = false) LocalDate endDate) {
+        return ResponseEntity.ok(documentHistoryService.findHistory(page, size, status, templateId, startDate, endDate));
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<DocumentDetailsResponse> getDocumentDetails(@PathVariable Long id) {
         return ResponseEntity.ok(documentReadService.getDetails(id));
+    }
+
+    @GetMapping("/{id}/template-version")
+    public ResponseEntity<DocumentTemplateSnapshot> getDocumentTemplateSnapshot(@PathVariable Long id) {
+        return ResponseEntity.ok(documentReadService.getTemplateSnapshot(id));
     }
 
     @GetMapping("/{id}/download")

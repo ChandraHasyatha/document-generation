@@ -49,6 +49,9 @@ public class DocTemplate {
     @Column(nullable = false)
     private LocalDateTime updatedAt;
 
+    @Column(name = "current_version_number", nullable = false)
+    private Integer currentVersionNumber = 0;
+
     public DocTemplate() {
         // Required by JPA.
     }
@@ -135,5 +138,13 @@ public class DocTemplate {
 
     public void setUpdatedAt(LocalDateTime updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public Integer getCurrentVersionNumber() {
+        return currentVersionNumber;
+    }
+
+    public void setCurrentVersionNumber(Integer currentVersionNumber) {
+        this.currentVersionNumber = currentVersionNumber;
     }
 }

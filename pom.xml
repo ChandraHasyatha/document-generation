@@ -128,8 +128,58 @@
 				<artifactId>maven-surefire-plugin</artifactId>
 				<version>3.6.1</version>
 				<configuration>
-					<argLine>-Xmx1g -Djdk.net.URLClassPath.disableClassPathURLCheck=true</argLine>
+					<argLine>@{argLine} -Xmx1g -Djdk.net.URLClassPath.disableClassPathURLCheck=true</argLine>
 				</configuration>
+			</plugin>
+			<plugin>
+				<groupId>org.jacoco</groupId>
+				<artifactId>jacoco-maven-plugin</artifactId>
+				<version>0.8.16</version>
+				<executions>
+					<execution>
+						<goals>
+							<goal>prepare-agent</goal>
+						</goals>
+					</execution>
+					<execution>
+						<id>report</id>
+						<phase>verify</phase>
+						<goals>
+							<goal>report</goal>
+						</goals>
+						<configuration>
+							<outputDirectory>${project.build.directory}/site/jacoco</outputDirectory>
+							<formats>
+								<format>HTML</format>
+								<format>XML</format>
+							</formats>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+			<plugin>
+				<groupId>org.pitest</groupId>
+				<artifactId>pitest-maven</artifactId>
+				<version>1.31.1</version>
+				<configuration>
+					<targetClasses>
+						<param>com.growfin.document_generation.service.*</param>
+					</targetClasses>
+					<targetTests>
+						<param>com.growfin.document_generation.service.*Test</param>
+					</targetTests>
+					<outputFormats>
+						<param>HTML</param>
+					</outputFormats>
+					<reportsDirectory>${project.build.directory}/pit-reports</reportsDirectory>
+				</configuration>
+				<dependencies>
+					<dependency>
+						<groupId>org.pitest</groupId>
+						<artifactId>pitest-junit5-plugin</artifactId>
+						<version>1.2.3</version>
+					</dependency>
+				</dependencies>
 			</plugin>
 		</plugins>
 	</build>

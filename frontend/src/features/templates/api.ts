@@ -1,6 +1,12 @@
 import { apiClient } from '../../lib/apiClient';
 import type { Template, TemplateInput } from '../../types/api';
 
+export interface DraftTemplatePreviewInput {
+  html: string;
+  css: string;
+  data: Record<string, unknown>;
+}
+
 export const templatesApi = {
   async list(): Promise<Template[]> {
     return (await apiClient.get<Template[]>('/templates')).data;
@@ -19,5 +25,8 @@ export const templatesApi = {
   },
   async preview(id: number, data: unknown): Promise<Blob> {
     return (await apiClient.post<Blob>(`/templates/${id}/pdf`, data, { responseType: 'blob' })).data;
+  },
+  async previewDraft(input: DraftTemplatePreviewInput, signal?: AbortSignal): Promise<Blob> {
+    return (await apiClient.post<Blob>('/templates/preview/pdf', input, { responseType: 'blob', signal })).data;
   },
 };

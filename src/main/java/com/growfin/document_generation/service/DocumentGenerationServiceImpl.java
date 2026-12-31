@@ -12,14 +12,17 @@ public class DocumentGenerationServiceImpl implements DocumentGenerationService 
     private final DocTemplateRepository templateRepository;
     private final TemplateRenderer templateRenderer;
     private final PdfRenderer pdfRenderer;
+    private final TemplateValidationService templateValidationService;
 
     public DocumentGenerationServiceImpl(
             DocTemplateRepository templateRepository,
             TemplateRenderer templateRenderer,
-            PdfRenderer pdfRenderer) {
+            PdfRenderer pdfRenderer,
+            TemplateValidationService templateValidationService) {
         this.templateRepository = templateRepository;
         this.templateRenderer = templateRenderer;
         this.pdfRenderer = pdfRenderer;
+        this.templateValidationService = templateValidationService;
     }
 
     @Override
@@ -27,7 +30,15 @@ public class DocumentGenerationServiceImpl implements DocumentGenerationService 
     public byte[] generatePdf(Long templateId, String jsonData) {
         DocTemplate template = templateRepository.findById(templateId)
                 .orElseThrow(() -> new TemplateNotFoundException(templateId));
-        String renderedHtml = templateRenderer.render(template.getHtml(), template.getCss(), jsonData);
+        String preparedData = templateValidationService.validateAndPrepare(template.getHtml(), jsonData, template.getType());
+        String renderedHtml = templateRenderer.render(template.getHtml(), template.getCss(), preparedData);
+        return pdfRenderer.renderToPdf(renderedHtml);
+    }
+
+    @Override
+    public byte[] generateDraftPdf(String html, String css, String jsonData) {
+        String preparedData = templateValidationService.validateAndPrepareDraft(html, jsonData);
+        String renderedHtml = templateRenderer.render(html, css, preparedData);
         return pdfRenderer.renderToPdf(renderedHtml);
     }
 }

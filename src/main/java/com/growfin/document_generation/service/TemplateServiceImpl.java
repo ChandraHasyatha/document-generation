@@ -15,9 +15,16 @@ import org.springframework.transaction.annotation.Transactional;
 public class TemplateServiceImpl implements TemplateService {
 
     private final DocTemplateRepository templateRepository;
+    private final TemplateVersionService templateVersionService;
+    private final TemplateValidationService templateValidationService;
 
-    public TemplateServiceImpl(DocTemplateRepository templateRepository) {
+    public TemplateServiceImpl(
+            DocTemplateRepository templateRepository,
+            TemplateVersionService templateVersionService,
+            TemplateValidationService templateValidationService) {
         this.templateRepository = templateRepository;
+        this.templateVersionService = templateVersionService;
+        this.templateValidationService = templateValidationService;
     }
 
     @Override
@@ -25,10 +32,13 @@ public class TemplateServiceImpl implements TemplateService {
         if (templateRepository.existsByName(request.name())) {
             throw new DuplicateTemplateNameException(request.name());
         }
+        templateValidationService.validateAndPrepare(request.html(), request.sampleData(), request.type());
 
         DocTemplate template = new DocTemplate(
                 request.name(), request.type(), request.html(), request.css(), request.sampleData());
-        return save(template);
+        DocTemplate created = templateRepository.saveAndFlush(template);
+        templateVersionService.createNextVersion(created);
+        return TemplateResponse.from(created);
     }
 
     @Override
@@ -49,13 +59,15 @@ public class TemplateServiceImpl implements TemplateService {
         if (!template.getName().equals(request.name()) && templateRepository.existsByName(request.name())) {
             throw new DuplicateTemplateNameException(request.name());
         }
+        templateValidationService.validateAndPrepare(request.html(), request.sampleData(), request.type());
 
         template.setName(request.name());
         template.setType(request.type());
         template.setHtml(request.html());
         template.setCss(request.css());
         template.setSampleData(request.sampleData());
-        return save(template);
+        templateVersionService.createNextVersion(template);
+        return TemplateResponse.from(template);
     }
 
     @Override
@@ -67,7 +79,4 @@ public class TemplateServiceImpl implements TemplateService {
         return templateRepository.findById(id).orElseThrow(() -> new TemplateNotFoundException(id));
     }
 
-    private TemplateResponse save(DocTemplate template) {
-        return TemplateResponse.from(templateRepository.saveAndFlush(template));
-    }
 }

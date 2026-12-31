@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseJsonObject } from './json';
+import { formatJsonObject, parseJsonObject } from './json';
 
 describe('parseJsonObject', () => {
   it('parses nested document data', () => {
@@ -15,5 +15,10 @@ describe('parseJsonObject', () => {
   it('can require at least one property for a generation request', () => {
     expect(() => parseJsonObject('{}', true)).toThrow('must not be empty');
     expect(parseJsonObject('{"number":"INV-1"}', true)).toEqual({ number: 'INV-1' });
+  });
+
+  it('formats a valid object without changing its data', () => {
+    expect(formatJsonObject('{"number":"INV-1","customer":{"name":"Ada"}}'))
+      .toBe(JSON.stringify({ number: 'INV-1', customer: { name: 'Ada' } }, null, 2));
   });
 });

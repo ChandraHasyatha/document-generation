@@ -11,6 +11,8 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
@@ -24,6 +26,11 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler({DocumentNotFoundException.class, DocumentFileNotFoundException.class})
     public ResponseEntity<ApiError> handleDocumentNotFound(RuntimeException exception) {
+        return response(HttpStatus.NOT_FOUND, exception.getMessage(), Map.of());
+    }
+
+    @ExceptionHandler(DocumentTemplateSnapshotNotFoundException.class)
+    public ResponseEntity<ApiError> handleMissingTemplateSnapshot(DocumentTemplateSnapshotNotFoundException exception) {
         return response(HttpStatus.NOT_FOUND, exception.getMessage(), Map.of());
     }
 
@@ -50,6 +57,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(InvalidTemplateDataException.class)
     public ResponseEntity<ApiError> handleInvalidTemplateData(InvalidTemplateDataException exception) {
         return response(HttpStatus.BAD_REQUEST, exception.getMessage(), Map.of());
+    }
+
+    @ExceptionHandler(TemplateValidationException.class)
+    public ResponseEntity<ApiError> handleTemplateValidation(TemplateValidationException exception) {
+        return response(HttpStatus.BAD_REQUEST, exception.getMessage(), exception.getErrors());
     }
 
     @ExceptionHandler(InvalidTemplateException.class)
@@ -83,10 +95,17 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
-    public ResponseEntity<ApiError> handleInvalidQueryParameter(MethodArgumentTypeMismatchException exception) {
+    public ResponseEntity<ApiError> handleArgumentTypeMismatch(MethodArgumentTypeMismatchException exception) {
         String parameter = exception.getName();
+        String parameterKind = exception.getParameter() != null
+                && exception.getParameter().hasParameterAnnotation(PathVariable.class)
+                        ? "path variable"
+                        : exception.getParameter() != null
+                                        && exception.getParameter().hasParameterAnnotation(RequestParam.class)
+                                ? "query parameter"
+                                : "request parameter";
         return response(HttpStatus.BAD_REQUEST,
-                "Invalid value for query parameter '" + parameter + "'",
+                "Invalid value for " + parameterKind + " '" + parameter + "'",
                 Map.of(parameter, "Value is not valid"));
     }
 

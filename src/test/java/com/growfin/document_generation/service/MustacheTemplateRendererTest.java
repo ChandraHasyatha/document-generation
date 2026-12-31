@@ -72,4 +72,75 @@ class MustacheTemplateRendererTest {
         assertThrows(InvalidTemplateException.class,
                 () -> renderer.render("{{#items}}<p>{{name}}</p>", "", "{\"items\":[{\"name\":\"Pen\"}]}"));
     }
+
+    @Test
+    void validatesNullInputsAndSectionSyntax() {
+        assertThrows(InvalidTemplateException.class, () -> renderer.render(null, "", "{}"));
+        assertThrows(InvalidTemplateException.class, () -> renderer.render("{{/items}}", "", "{}"));
+        assertThrows(InvalidTemplateException.class, () -> renderer.render("{{ }}", "", "{}"));
+        assertThrows(InvalidTemplateDataException.class, () -> renderer.render("<p/>", "", null));
+        assertThrows(InvalidTemplateDataException.class, () -> renderer.render("<p/>", "", "[]"));
+    }
+
+    @Test
+    void supportsTruthyFalseyNestedAndInvertedSections() {
+        String result = renderer.render(
+                "<html><head></head><body>{{#customer}}{{name}}{{/customer}}|"
+                        + "{{#enabled}}yes{{/enabled}}{{^enabled}}no{{/enabled}}|"
+                        + "{{^items}}none{{/items}}{{#count}}count{{/count}}{{#zero}}bad{{/zero}}|"
+                        + "{{#items}}{{.}}{{/items}}</body></html>", null,
+                "{\"customer\":{\"name\":\"Ada\"},\"enabled\":false,\"items\":[\"a\",\"b\"],\"count\":2,\"zero\":0}");
+        assertTrue(result.contains("Ada"));
+        assertTrue(result.contains("no"));
+        assertTrue(result.contains("count"));
+        assertTrue(result.contains("ab"));
+        assertTrue(!result.contains("bad"));
+        assertTrue(result.contains("<head></head>"));
+    }
+
+    @Test
+    void wrapsRootHtmlWithoutHeadAndSkipsMustacheComments() {
+        String output = renderer.render("<html lang='en'><body>{{! ignored }}{{name}}</body></html>", "body{}", "{\"name\":\"A\"}");
+        assertTrue(output.contains("<html lang='en'><head><style type=\"text/css\">"));
+        assertTrue(output.contains("<body>A</body>"));
+    }
+
+    @Test
+    void closesNestedSameNameSectionsAndAddsCssToAnExistingHead() {
+        String output = renderer.render(
+                "<html><head><title>T</title></head><body>{{#items}}[{{#items}}{{.}}{{/items}}]{{/items}}</body></html>",
+                "p { color: red; }", "{\"items\":[{\"items\":[\"x\",\"y\"]}]}" );
+        assertTrue(output.contains("<style type=\"text/css\">"));
+        assertTrue(output.contains("[xy]"));
+        assertTrue(output.indexOf("<style") < output.indexOf("</head>"));
+    }
+
+    @Test
+    void falseyValuesAndEmptyArraysOrObjectsControlSections() {
+        String output = renderer.render(
+                "{{#falseValue}}bad{{/falseValue}}{{#emptyText}}bad{{/emptyText}}"
+                        + "{{^emptyArray}}array{{/emptyArray}}{{^emptyObject}}object{{/emptyObject}}"
+                        + "{{#nonzero}}number{{/nonzero}}{{#label}}text{{/label}}",
+                "", "{\"falseValue\":false,\"emptyText\":\"\",\"emptyArray\":[],\"emptyObject\":{},\"nonzero\":1,\"label\":\"present\"}");
+        assertTrue(output.contains("array")); assertTrue(output.contains("object"));
+        assertTrue(output.contains("number")); assertTrue(!output.contains("bad"));
+        assertTrue(output.contains("text"));
+    }
+
+    @Test
+    void rendersNullAndEmptyStringAsFalseyForInvertedSections() {
+        String output = renderer.render(
+                "{{^missing}}null{{/missing}}{{^empty}}empty{{/empty}}{{#missing}}bad{{/missing}}",
+                "", "{\"missing\":null,\"empty\":\"\"}");
+        assertTrue(output.contains("nullempty"));
+        assertTrue(!output.contains("bad"));
+    }
+
+    @Test
+    void resolvesPathsAgainstEarlierContextWhenCurrentContextCannotTraverse() {
+        String output = renderer.render(
+                "{{#items}}{{scalar.value}}/{{customer.name}}/{{.}}{{/items}}", "",
+                "{\"customer\":{\"name\":\"Ada\"},\"scalar\":7,\"items\":[{\"scalar\":\"text\"}]} ");
+        assertTrue(output.contains("/Ada"));
+    }
 }

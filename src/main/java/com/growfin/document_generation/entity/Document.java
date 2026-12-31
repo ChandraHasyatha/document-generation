@@ -5,6 +5,7 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
+import jakarta.persistence.ForeignKey;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -18,13 +19,20 @@ import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDateTime;
 import java.util.Map;
-import org.hibernate.annotations.Check;
 import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.Check;
 import org.hibernate.type.SqlTypes;
 
 /** A document generation request and its eventual output metadata. */
 @Entity
-@Table(name = "documents")
+@Table(name = "documents", indexes = {
+        @jakarta.persistence.Index(name = "idx_documents_template_version_id", columnList = "template_version_id"),
+        @jakarta.persistence.Index(name = "idx_documents_created_at", columnList = "created_at"),
+        @jakarta.persistence.Index(name = "idx_documents_status_created_at", columnList = "status, created_at"),
+        @jakarta.persistence.Index(name = "idx_documents_template_created_at", columnList = "template_id, created_at"),
+        @jakarta.persistence.Index(
+                name = "idx_documents_status_template_created_at", columnList = "status, template_id, created_at")
+})
 @Check(constraints = "(size_bytes IS NULL OR size_bytes >= 0) AND (pages IS NULL OR pages > 0)")
 public class Document {
 
@@ -37,10 +45,18 @@ public class Document {
     @JoinColumn(name = "template_id", nullable = false)
     private DocTemplate template;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "template_version_id", foreignKey = @ForeignKey(name = "fk_document_template_version"))
+    private DocTemplateVersion templateVersion;
+
     @NotNull
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "request_data", nullable = false, columnDefinition = "json")
     private Map<String, Object> requestData;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "template_snapshot", columnDefinition = "json")
+    private Map<String, Object> templateSnapshot;
 
     @NotNull
     @Enumerated(EnumType.STRING)
@@ -104,12 +120,28 @@ public class Document {
         this.template = template;
     }
 
+    public DocTemplateVersion getTemplateVersion() {
+        return templateVersion;
+    }
+
+    public void setTemplateVersion(DocTemplateVersion templateVersion) {
+        this.templateVersion = templateVersion;
+    }
+
     public Map<String, Object> getRequestData() {
         return requestData;
     }
 
     public void setRequestData(Map<String, Object> requestData) {
         this.requestData = requestData;
+    }
+
+    public Map<String, Object> getTemplateSnapshot() {
+        return templateSnapshot;
+    }
+
+    public void setTemplateSnapshot(Map<String, Object> templateSnapshot) {
+        this.templateSnapshot = templateSnapshot;
     }
 
     public DocumentStatus getStatus() {

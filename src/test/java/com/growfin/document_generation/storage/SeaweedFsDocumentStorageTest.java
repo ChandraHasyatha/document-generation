@@ -86,6 +86,21 @@ class SeaweedFsDocumentStorageTest {
     }
 
     @Test
+    void acceptsExistingBucketAndWrapsCreationAndConnectionFailures() {
+        storage.ensureBucketExists();
+        verify(s3Client, never()).createBucket(any(CreateBucketRequest.class));
+
+        when(s3Client.headBucket(any(HeadBucketRequest.class))).thenThrow(S3Exception.builder().statusCode(404).build());
+        when(s3Client.createBucket(any(CreateBucketRequest.class))).thenThrow(new IllegalStateException("create failed"));
+        assertThatThrownBy(storage::ensureBucketExists).isInstanceOf(DocumentStorageException.class)
+                .hasMessageContaining("Could not create SeaweedFS bucket");
+
+        when(s3Client.headBucket(any(HeadBucketRequest.class))).thenThrow(new IllegalStateException("offline"));
+        assertThatThrownBy(storage::ensureBucketExists).isInstanceOf(DocumentStorageException.class)
+                .hasMessageContaining("Could not verify SeaweedFS bucket");
+    }
+
+    @Test
     void doesNotAttemptBucketCreationWhenAuthenticationOrConnectionFails() {
         when(s3Client.headBucket(any(HeadBucketRequest.class))).thenThrow(S3Exception.builder().statusCode(403).build());
 
@@ -116,5 +131,23 @@ class SeaweedFsDocumentStorageTest {
         when(s3Client.deleteObject(any(DeleteObjectRequest.class)))
                 .thenThrow(S3Exception.builder().message("access denied").statusCode(403).build());
         assertThatThrownBy(() -> storage.delete("documents/82.pdf")).isInstanceOf(DocumentStorageException.class);
+    }
+
+    @Test
+    void wrapsNonNotFoundDownloadErrorsAndRejectsInvalidDocumentIdsAndKeys() {
+        when(s3Client.getObjectAsBytes(any(GetObjectRequest.class)))
+                .thenThrow(S3Exception.builder().message("forbidden").statusCode(403).build());
+        assertThatThrownBy(() -> storage.read("documents/82.pdf")).isInstanceOf(DocumentStorageException.class);
+        assertThatThrownBy(() -> storage.store(null, PDF_BYTES)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> storage.read("documents/0.pdf")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> storage.delete(null)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void wrapsUnexpectedRuntimeFailureWhileDownloading() {
+        when(s3Client.getObjectAsBytes(any(GetObjectRequest.class))).thenThrow(new IllegalStateException("network down"));
+        assertThatThrownBy(() -> storage.read("documents/82.pdf"))
+                .isInstanceOf(DocumentStorageException.class)
+                .hasMessageContaining("Could not download document object");
     }
 }

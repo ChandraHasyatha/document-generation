@@ -2,6 +2,7 @@ package com.growfin.document_generation.service;
 
 import com.growfin.document_generation.dto.CreateDocumentRequest;
 import com.growfin.document_generation.dto.DocumentCreationResponse;
+import com.growfin.document_generation.dto.DocumentTemplateSnapshot;
 import com.growfin.document_generation.entity.DocTemplate;
 import com.growfin.document_generation.entity.Document;
 import com.growfin.document_generation.entity.DocumentStatus;
@@ -20,14 +21,20 @@ public class DocumentCreationServiceImpl implements DocumentCreationService {
     private final DocTemplateRepository templateRepository;
     private final DocumentRepository documentRepository;
     private final DocumentGenerationProducer documentGenerationProducer;
+    private final TemplateVersionService templateVersionService;
+    private final TemplateValidationService templateValidationService;
 
     public DocumentCreationServiceImpl(
             DocTemplateRepository templateRepository,
             DocumentRepository documentRepository,
-            DocumentGenerationProducer documentGenerationProducer) {
+            DocumentGenerationProducer documentGenerationProducer,
+            TemplateVersionService templateVersionService,
+            TemplateValidationService templateValidationService) {
         this.templateRepository = templateRepository;
         this.documentRepository = documentRepository;
         this.documentGenerationProducer = documentGenerationProducer;
+        this.templateVersionService = templateVersionService;
+        this.templateValidationService = templateValidationService;
     }
 
     @Override
@@ -35,8 +42,14 @@ public class DocumentCreationServiceImpl implements DocumentCreationService {
         DocTemplate template = templateRepository.findById(request.templateId())
                 .orElseThrow(() -> new TemplateNotFoundException(request.templateId()));
 
-        // Repository transactions commit this write before the message is sent.
-        Document document = documentRepository.saveAndFlush(new Document(template, request.data()));
+        var currentVersion = templateVersionService.getCurrentVersion(template);
+        templateValidationService.validate(currentVersion.getHtml(), request.data(), currentVersion.getType());
+        Document document = new Document(template, request.data());
+        document.setTemplateVersion(currentVersion);
+        document.setTemplateSnapshot(DocumentTemplateSnapshot.capture(currentVersion).toMap());
+
+        // Repository transactions commit request and template snapshot before publishing.
+        document = documentRepository.saveAndFlush(document);
 
         try {
             documentGenerationProducer.publish(
