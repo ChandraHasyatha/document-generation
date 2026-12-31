@@ -26,7 +26,7 @@ Businesses often prepare invoices, certificates, and similar documents by hand o
 - **Implemented:** Publish and consume RabbitMQ document-generation jobs; the worker renders stored requests, stores PDFs through `DocumentStorage`, and updates document lifecycle state.
 - **Implemented:** Create immutable template versions and capture a full template snapshot with every new document so queued rendering uses the original content.
 - **Implemented:** Validate template HTML as well-formed XHTML and check Mustache placeholders against sample/request JSON, including nested values and repeated items. Optional placeholders can be declared with `{{! optional: customer.nickname }}`.
-- **In progress:** React screens and API integration are implemented in source. Mantine and Tabler dependencies are pinned in the manifest/lockfile and TypeScript imports/callbacks have been corrected; build, test, and audit verification is pending because the npm registry could not be resolved in this environment.
+- **Implemented:** React screens and API integration cover dashboard metrics, template CRUD and draft preview, generation, document history, details, and PDF download. Frontend tests and the production build have passed in the recorded verification runs.
 - **Implemented:** Protect API routes with stateless HS256 JWT authentication; expose a configured credential login endpoint.
 
 ### Non-functional
@@ -41,19 +41,19 @@ Businesses often prepare invoices, certificates, and similar documents by hand o
 
 | Area | Technology | Status |
 | --- | --- | --- |
-| Backend | Java 27, Spring Boot 4.2.1, Maven | Project initialized |
-| Persistence | Spring Data JPA, MySQL | Template CRUD manually verified against MySQL |
+| Backend | Java 27, Spring Boot 4.2.1, Maven | Layered REST API and asynchronous worker implemented |
+| Persistence | Spring Data JPA, MySQL 8 | Template/version/document schema and history indexes implemented; dedicated 100K performance dataset verified |
 | Rendering | Mustache-style renderer, Flying Saucer 10.8.0 / OpenPDF | XHTML and placeholder validation runs before save and render |
 | Messaging and storage | RabbitMQ, SeaweedFS S3 API, local filesystem profile | Async worker and SeaweedFS upload/read/delete verified locally |
 | Security | Spring Security OAuth2 Resource Server, signed JWT | JWT login and validation implemented for `/api/**`; only `/api/auth/login` and `/actuator/health` are public |
-| Frontend | React, TypeScript, Vite, Mantine, React Router, TanStack Query, Axios | Production build passes; 15 Vitest tests pass |
-| Delivery | Git/GitHub, Docker Compose, GitHub Actions, Jenkins, AWS | Local service Compose config present; application image and CI/CD planned |
+| Frontend | React, TypeScript, Vite, Mantine, React Router, TanStack Query, Axios | 20 Vitest tests passed and production build passed in the latest recorded frontend run |
+| Delivery | Docker Compose, Dockerfiles, GitHub Actions | Local full-stack Compose setup and CI workflow configuration are present; no hosted workflow success is claimed; Render deployment remains pending |
 
 ## Architecture overview
 
 The architecture has a React client calling a Spring Boot REST API. Spring Security issues and validates stateless HS256 JWTs; the React client sends bearer tokens to all API calls. Template edits append an immutable `DocTemplateVersion` row and advance the template's current version number. Each new document stores its request JSON, version reference, and a JSON copy of the version's name, type, HTML, CSS, sample data, and capture time before the queue message is published. The asynchronous worker renders from that saved snapshot rather than mutable template content. Spring Data JPA persists this state in MySQL. The synchronous PDF endpoint uses a Mustache-style `TemplateRenderer`, then the separate Flying Saucer/OpenPDF `PdfRenderer`, and returns PDF bytes directly. The worker counts pages from PDF bytes with OpenPDF, stores the file through `DocumentStorage`, and marks the row `READY`. The default `seaweedfs` profile uses the S3-compatible gateway; an explicit `local-storage` profile uses the local filesystem adapter. Both implement upload, read, and delete through the same interface. RabbitMQ retries and dead-letter routing remain in place. A live SeaweedFS test verified upload, byte-identical download, delete, and post-delete 404 behavior.
 
-**Implemented today:** the Spring Boot Maven project, template and document entities/repositories, immutable template versions and per-document snapshots, template CRUD API, synchronous PDF generation, draft and saved-template previews, document creation/history/details/download APIs, RabbitMQ topology/producer/consumer, asynchronous PDF worker, and stateless JWT authentication. The worker uses Mustache rendering, Flying Saucer/OpenPDF rendering and page counting, and `DocumentStorage`. The default SeaweedFS S3 adapter supports upload/read/delete and bucket provisioning; local filesystem storage is selectable with the `local-storage` profile. A live SeaweedFS test verified bucket access, a generated PDF upload, PDF metadata, byte-identical download, deletion, and a 404 read after deletion. Failed processing marks a document `FAILED` and propagates the error into the existing bounded retry/dead-letter handling. The React/Vite frontend covers dashboard metrics, template CRUD/preview, generation, history, details, download, and JWT login. Its frontend suite has 15 passing tests and its production build succeeds.
+**Implemented today:** the Spring Boot Maven project, template and document entities/repositories, immutable template versions and per-document snapshots, template CRUD API, synchronous PDF generation, draft and saved-template previews, document creation/history/details/download APIs, RabbitMQ topology/producer/consumer, asynchronous PDF worker, and stateless JWT authentication. The worker uses Mustache rendering, Flying Saucer/OpenPDF rendering and page counting, and `DocumentStorage`. The default SeaweedFS S3 adapter supports upload/read/delete and bucket provisioning; local filesystem storage is selectable with the `local-storage` profile. A live SeaweedFS test verified bucket access, generated-PDF upload, metadata, byte-identical download, deletion, and post-delete 404. Processing failures are recorded when the guarded status transition succeeds and are propagated into the configured bounded retry/dead-letter handling. The React/Vite frontend covers dashboard metrics, template CRUD/preview, generation, history, details, download, and JWT login. Its latest recorded frontend run had 20 passing tests and a successful production build.
 
 ### Template validation
 
@@ -65,8 +65,8 @@ The template editor provides separate HTML and CSS text editors in a responsive 
 
 ```text
 src/main/java/com/growfin/document_generation/
-  config/       # application configuration (planned)
-  controller/   # REST endpoints; template CRUD implemented
+  config/       # security, RabbitMQ, and SeaweedFS configuration
+  controller/   # authenticated REST endpoints
   dto/          # API request/response models and JSON sample validation
   entity/       # JPA entities; templates, immutable template versions, and documents
   exception/    # API error responses and global exception handling
@@ -78,7 +78,7 @@ src/main/resources/
   static/       # Spring static assets (currently empty)
   templates/    # server-side templates (currently empty)
 frontend/       # React/TypeScript Vite app: pages, API clients, shared components, and tests
-docs/design.md  # initial system design
+docs/design.md  # current as-built system design
 ```
 
 ## Database overview
@@ -106,13 +106,13 @@ Template management is implemented at `/api/templates`. Requests and responses u
 | `GET /api/documents/{id}/template-version` | Returns the exact template snapshot captured for that document |
 | `GET /api/documents/{id}/download` | Downloads the generated PDF for a `READY` document as an attachment; `application/pdf` |
 
-The document creation endpoint requires a positive `templateId` and a non-empty JSON object in `data`. It returns `404 Not Found` when the template does not exist. On a reported RabbitMQ publish failure, the persisted row is changed to `FAILED` with an error and finish time, and the API returns `503 Service Unavailable`. The worker reads the database document ID from message metadata, atomically claims only `QUEUED` or retryable `FAILED` rows, and skips duplicate deliveries for rows already `RENDERING` or `READY`. It marks processing failures `FAILED` and rethrows them so RabbitMQ's bounded retry/dead-letter path applies. Generated files use a deterministic `documents/{id}.pdf` key, so retries replace the same file rather than creating a second key. The default storage adapter is SeaweedFS S3-compatible storage; `local-storage` remains available as an explicit profile. Page count is read from generated PDF bytes with OpenPDF. The synchronous PDF endpoint remains unchanged. Every API route other than `POST /api/auth/login` requires a valid JWT. Database transactions cover only claim and status updates, not rendering or storage. MySQL and RabbitMQ do not share an atomic transaction; there is no transactional outbox or broker-confirmed exactly-once delivery. Additional initial design proposals are in [docs/design.md](docs/design.md).
+The document creation endpoint requires a positive `templateId` and a non-empty JSON object in `data`. It returns `404 Not Found` when the template does not exist. On a reported RabbitMQ publish failure, the persisted row is changed to `FAILED` with an error and finish time, and the API returns `503 Service Unavailable`. The worker reads the database document ID from message metadata, atomically claims only `QUEUED` or retryable `FAILED` rows, and skips duplicate deliveries for rows already `RENDERING` or `READY`. It marks processing failures `FAILED` when the guarded status update succeeds and rethrows them so RabbitMQ's bounded retry/dead-letter path applies. Generated files use a deterministic `documents/{id}.pdf` key, so retries replace the same file key rather than creating a second key. The default storage adapter is SeaweedFS S3-compatible storage; `local-storage` remains available as an explicit profile. Page count is read from generated PDF bytes with OpenPDF. The synchronous PDF endpoint remains available. Every API route other than `POST /api/auth/login` requires a valid JWT. Database transactions cover claim and status updates, not rendering or storage. MySQL and RabbitMQ do not share an atomic transaction; there is no transactional outbox or broker-confirmed exactly-once delivery. The as-built architecture and production considerations are in [docs/design.md](docs/design.md).
 
 `PUT /api/templates/{id}` appends the next immutable version and updates `current_version_number`; it does not update older version rows. `POST /api/documents` resolves the current version and stores its id and full snapshot in the document row before publishing. The worker reads the saved HTML/CSS from that snapshot, so a later template edit cannot change an already-queued document's rendering. Retrieve a document's captured content at `GET /api/documents/{id}/template-version`.
 
 The H2 integration test creates a document from the initial **Professional Invoice** version, edits that template to create the next version, and verifies the document still reports the original version and content through `GET /api/documents/{id}/template-version`. Live verification of a particular stored document depends on the API and MySQL being reachable; when they are not running, this integration test verifies the behavior but cannot identify the live row's contents.
 
-Document details are returned as a DTO containing the document and template IDs, status, timestamps, PDF byte size and page count. `lastError` is omitted unless a failure populated it. The download route serves bytes only for `READY` documents; other statuses return `409 Conflict` without accessing storage. A missing document or missing stored object returns `404 Not Found`; a storage outage returns `503 Service Unavailable`.
+Document details are returned as a DTO containing the document and template IDs, status, timestamps, PDF byte size and page count. `lastError` is omitted unless a failure populated it. The download route serves bytes only for `READY` documents; other statuses return `409 Conflict` without accessing storage. A missing document or missing stored object returns `404 Not Found`; a storage outage returns `503 Service Unavailable`. If a stored PDF object goes missing after the row became `READY`, the download reports the missing object but does not change the document status.
 
 ### Document history
 
@@ -164,24 +164,43 @@ GET /api/documents/42
 
 Download the ready output with `GET /api/documents/42/download`. The response is `200 OK`, `Content-Type: application/pdf`, and an attachment named `document-42.pdf`. A document that is not `READY` returns `409 Conflict`.
 
-## Local setup
+## Local Docker deployment
 
-Prerequisites: Docker Desktop with Docker Compose, a compatible JDK (the project currently declares Java 27), Maven or the included Maven wrapper, and MySQL.
+Prerequisites: Docker Desktop with Docker Compose v2. The Compose stack builds and runs the React frontend and Spring Boot backend along with MySQL 8, RabbitMQ, and SeaweedFS.
 
-### RabbitMQ and SeaweedFS
-
-The root `docker-compose.yml` provides local RabbitMQ and SeaweedFS services on a dedicated `document-generation-network`. RabbitMQ exposes AMQP on `localhost:5672` and its management dashboard on `http://localhost:15672`. SeaweedFS runs in single-node mini mode and exposes its S3-compatible API on `http://localhost:8333`. Both services use named volumes (`rabbitmq_data` and `seaweedfs_data`) so their data persists across container recreation. SeaweedFS is the local S3-compatible alternative in this setup; MinIO is not configured.
-
-1. Copy `.env.example` to `.env` and replace the example values with local credentials. Do not commit `.env` or place credentials in application source files.
+1. Copy `.env.example` to `.env` and replace all local-only example credentials. Never commit `.env` or use the placeholder values in production.
    - Windows PowerShell: `Copy-Item .env.example .env`
    - macOS/Linux: `cp .env.example .env`
-2. Start the infrastructure from the project root with `docker compose up -d`.
-3. Check service state with `docker compose ps`. RabbitMQ should report healthy after its health check succeeds.
-4. Open the RabbitMQ dashboard at `http://localhost:15672` and sign in with the `RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS` values from `.env`.
-5. The application’s default Spring profile is `seaweedfs`. Set `SEAWEEDFS_ENDPOINT`, `SEAWEEDFS_ACCESS_KEY_ID`, `SEAWEEDFS_SECRET_ACCESS_KEY`, `SEAWEEDFS_REGION`, and `SEAWEEDFS_BUCKET` in the environment used to launch Spring Boot. Compose’s `.env` file supplies values to containers but does not automatically export them to a separate PowerShell process. The S3 adapter checks the configured bucket and creates it if SeaweedFS returns 404; other startup failures are surfaced and do not switch storage backends.
-6. Stop the services with `docker compose down`. This keeps named-volume data. `docker compose down --volumes` also removes the stored data.
+   If `.env` already exists, preserve its values and add the new MySQL, application login, JWT, and frontend port variables from `.env.example`; do not replace it blindly.
+2. Validate the resolved Compose configuration without starting containers:
 
-The compose configuration was validated with `docker compose --env-file .env.example config --quiet`. The user verified in a VS Code PowerShell terminal that RabbitMQ was Up and healthy, SeaweedFS was Up and running, both services logged successful startup, and both images pulled successfully.
+   ```sh
+   docker compose --env-file .env config --quiet
+   ```
+
+3. Build and start the full stack:
+
+   ```sh
+   docker compose --env-file .env up --build -d
+   docker compose --env-file .env ps
+   ```
+
+   Compose waits for MySQL, RabbitMQ, and SeaweedFS health checks before starting the backend, then waits for the backend health endpoint before starting the frontend.
+
+4. Open the services:
+   - Document Studio frontend: `http://localhost:3003` by default (host port is configurable with `FRONTEND_HOST_PORT`)
+   - Spring Boot API: `http://localhost:8081` (host port is configurable with `BACKEND_HOST_PORT`)
+   - RabbitMQ management: `http://localhost:15672`
+   - SeaweedFS S3-compatible API: `http://localhost:8333`
+   - MySQL: `localhost:3307` (host port is configurable with `MYSQL_HOST_PORT`)
+
+   The frontend uses the same-origin `/api` path. Nginx forwards it to the backend service on the Compose network, so no browser CORS setting or hardcoded host address is needed. The backend reaches MySQL, RabbitMQ, and SeaweedFS through the service names `mysql`, `rabbitmq`, and `seaweedfs`.
+
+5. View startup logs with `docker compose --env-file .env logs -f backend frontend`. Stop the stack with `docker compose --env-file .env down`; this keeps the named data volumes. Do not add `--volumes` unless you intentionally want to remove persisted database, queue, and object-storage data.
+
+The Compose stack preserves the RabbitMQ management ports and health check, the SeaweedFS mini-mode data volume, and the dedicated `document-generation-network`. MySQL data persists in `mysql_data`. Host ports are bound to localhost only. The Compose host ports are frontend `3003` by default (configurable with `FRONTEND_HOST_PORT`), backend `8081`, and MySQL `3307`; their internal container ports remain `80`, `8080`, and `3306`. Inside the Compose network, the backend still connects to MySQL on `mysql:3306`. Compose uses `DB_PASSWORD` for the MySQL application user and Spring datasource, so no separate `MYSQL_PASSWORD` variable is needed. `MYSQL_ROOT_PASSWORD` falls back to `DB_PASSWORD` if it is absent. The unchanged direct Windows application configuration still uses username `root` and `DB_PASSWORD`; the sample sets both MySQL passwords equal for that setup. Missing `MYSQL_DATABASE`, `MYSQL_USER`, `SEAWEEDFS_REGION`, and `SEAWEEDFS_BUCKET` values also have non-secret Compose defaults.
+
+For direct Windows development outside Compose, keep using `localhost` service addresses: MySQL username `root` with `DB_PASSWORD`, RabbitMQ defaults to `localhost:5672`, and SeaweedFS uses `SEAWEEDFS_ENDPOINT=http://localhost:8333`. Compose’s `.env` values are passed into containers but are not automatically exported to a separate PowerShell process.
 
 The application reads RabbitMQ connection settings from `RABBITMQ_HOST` (defaults to `localhost`), `RABBITMQ_PORT` (defaults to `5672`), `RABBITMQ_DEFAULT_USER`, and `RABBITMQ_DEFAULT_PASS`. Make these variables available to Spring Boot; Compose’s `.env` file is not automatically exported to a separate PowerShell process. The durable exchange, queue, and routing key are `document-generation.exchange`, `document-generation.queue`, and `document-generation.generate`. Messages carry a UUID job ID, template ID, request timestamp, and small metadata map; the database document ID is `metadata.documentId`, and PDF bytes are not sent through RabbitMQ. The consumer delegates to the worker. Conditional updates transition `QUEUED` → `RENDERING` → `READY` or `FAILED`; RabbitMQ retries can transition `FAILED` back to `RENDERING`. Deliveries for `RENDERING` or `READY` are skipped, and failures propagate through the configured retry and dead-letter handling. The `seaweedfs` Spring profile is the default and uses the AWS SDK for Java 2.x S3 client with endpoint override, path-style requests, environment credentials, a configured region, and bucket name. The `local-storage` profile selects `LocalFileDocumentStorage` explicitly. No silent fallback occurs. The adapter supports PDF upload, read, and delete with stable keys. The synchronous PDF endpoint is unchanged and remains covered by service and renderer tests.
 
@@ -189,18 +208,29 @@ The SeaweedFS gateway endpoint is `http://localhost:8333` for this Compose setup
 
 The optional live storage test is disabled during the normal suite. To run it against a started local SeaweedFS instance, set `SEAWEEDFS_INTEGRATION_TEST=true` and all required `SEAWEEDFS_*` variables in the Maven process environment, then run `.\mvnw.cmd -Dtest=SeaweedFsStorageIntegrationTest test`. It generates a real PDF, checks bucket access, uploads the file, verifies content type and byte length, downloads and compares the bytes, then deletes the object and verifies a 404 on a subsequent read. This live check passed against the local service at `http://localhost:8333`.
 
+## Environment variables
+
+Use `.env.example` as the variable-name and local-placeholder reference. Copy it to `.env` for Docker Compose, then replace the example credentials with private local values. Do not commit `.env`; the example values are placeholders, not production credentials. Compose reads `.env` only when passed with `--env-file`, as in the commands below. A separate PowerShell process running Spring Boot does not automatically inherit these values.
+
+The Compose variables are:
+
+- **MySQL:** `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_ROOT_PASSWORD`, `DB_PASSWORD`, and `MYSQL_HOST_PORT`. `DB_PASSWORD` is the application user's password and is also used by Spring. The example keeps it equal to the root password for the direct Windows configuration, which connects as `root`.
+- **RabbitMQ:** `RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS`.
+- **SeaweedFS:** `SEAWEEDFS_ACCESS_KEY_ID`, `SEAWEEDFS_SECRET_ACCESS_KEY`, `SEAWEEDFS_ENDPOINT`, `SEAWEEDFS_REGION`, and `SEAWEEDFS_BUCKET`.
+- **Application login/JWT:** `APP_AUTH_USERNAME`, `APP_AUTH_PASSWORD`, `APP_JWT_SECRET_BASE64`, and optional `APP_JWT_ACCESS_TOKEN_TTL` (defaults to `PT15M`). The Base64 signing secret must decode to at least 32 random bytes.
+- **Host ports:** `BACKEND_HOST_PORT` and `FRONTEND_HOST_PORT` (defaults `8081` and `3003`). MySQL defaults to host port `3307`.
+
 ### Spring Boot application
 
-1. Create a MySQL database named `document_generation`.
-2. Set `DB_PASSWORD` in the shell/environment used to launch the application. Do not put the password in source control.
-3. Confirm the configured URL and username in `src/main/resources/application.properties` match the local MySQL setup. The current properties expect MySQL at `localhost:3306` and username `root`.
-4. From the project root, compile with `./mvnw.cmd compile` on Windows or `./mvnw compile` on Unix-like systems.
+For direct Windows development, create/use MySQL database `document_generation`, start RabbitMQ and SeaweedFS locally, and provide `DB_PASSWORD`, RabbitMQ credentials, application login credentials, and a valid JWT signing secret to the current process. With the default `seaweedfs` profile, also provide SeaweedFS credentials and endpoint variables. Spring Boot properties use MySQL `localhost:3306`; the Docker-published MySQL port is `localhost:3307`. The `.env` file is not automatically loaded by `spring-boot:run`.
+
+From the project root, compile with `./mvnw.cmd compile` on Windows or `./mvnw compile` on Unix-like systems. Start the backend with `./mvnw.cmd spring-boot:run` or `./mvnw spring-boot:run`. The direct application listens on port `8080` by default. Alternatively, the Docker Compose instructions above start the whole application with its dependencies.
 
 ### React frontend
 
-The Vite application is under `frontend/`. Mantine core, hooks, and notifications use the compatible `8.3.18` line, with Tabler icons `3.64.0`. Copy `frontend/.env.example` to `frontend/.env` when the backend is not at `http://localhost:8080`, then set `VITE_BACKEND_URL` to the backend origin. The Vite development server proxies `/api` to this origin, so local development does not require a CORS change. Start the UI with `cd frontend`, `npm ci`, and `npm run dev`. Run `npm test` for the Vitest checks and `npm run build` for the TypeScript and production build. The shared Vitest setup provides browser API mocks for jsdom. Latest verification: `npm test` passed all 9 tests; `npm run build` completed successfully.
+The Vite application is under `frontend/`. Mantine core, hooks, and notifications use the compatible `8.3.18` line, with Tabler icons `3.64.0`. Copy `frontend/.env.example` to `frontend/.env` when the backend is not at `http://localhost:8080`, then set `VITE_BACKEND_URL` to the backend origin. The Vite development server proxies `/api` to this origin, so local development does not require a CORS change. Start the UI with `cd frontend`, `npm ci`, and `npm run dev`. Run `npm test` for the Vitest checks and `npm run build` for TypeScript checking and the production build. The shared Vitest setup provides browser API mocks for jsdom. The latest recorded frontend run passed all **20 tests** and `npm run build`.
 
-The backend exposes `POST /api/auth/login` with JSON `{ "username": "…", "password": "…" }`. A successful response is `{ "accessToken": "<signed JWT>", "tokenType": "Bearer", "expiresInSeconds": 900 }` (the duration is configurable). The token uses HS256, with `iss=document-generation`, the configured username as `sub`, `iat`, `exp`, and `scope=documents`. Send it as `Authorization: Bearer <accessToken>` for every API request. `/api/auth/login` and `/actuator/health` are public; all other routes, including template APIs, require a valid token. Missing, invalid, and expired tokens return JSON `401`; authorization failures return JSON `403`.
+The backend exposes `POST /api/auth/login` with JSON `{ "username": "…", "password": "…" }`. A successful response is `{ "accessToken": "<signed JWT>", "tokenType": "Bearer", "expiresInSeconds": 900 }` (the duration is configurable). The token uses HS256, with `iss=document-generation`, the configured username as `sub`, `iat`, `exp`, and `scope=documents`. Send it as `Authorization: Bearer <accessToken>` for API requests. `/api/auth/login` and `/actuator/health` are public; all other routes, including template APIs, require a valid token. Missing, invalid, and expired tokens return JSON `401`; authorization failures return JSON `403`.
 
 Set `APP_AUTH_USERNAME`, `APP_AUTH_PASSWORD`, and `APP_JWT_SECRET_BASE64` in the Spring Boot process environment. `APP_JWT_SECRET_BASE64` must decode to at least 32 random bytes. `APP_JWT_ACCESS_TOKEN_TTL` is optional and defaults to `PT15M`. The app fails startup when credentials or a valid signing secret are missing. For local Windows PowerShell development, set the username and password in the current process and generate a signing secret without printing it:
 
@@ -214,23 +244,62 @@ $env:APP_JWT_SECRET_BASE64 = [Convert]::ToBase64String($jwtSecretBytes)
 $env:APP_JWT_ACCESS_TOKEN_TTL = 'PT15M'
 ```
 
-The configured account is a single application-level credential held by an in-memory Spring Security user service; this milestone does not add user registration, a user database, refresh tokens, or role-based application endpoints. The frontend keeps the access token in memory only (not browser storage), clears it on expiry or `401`, and opens sign-in again. A page refresh requires signing in again. The `.env.example` lists variable names with blank credential values; never copy real secrets into source control.
+The configured account is a single application-level credential held by an in-memory Spring Security user service; this milestone does not add user registration, a user database, refresh tokens, or role-based application endpoints. The frontend keeps the access token in memory only (not browser storage), clears it on expiry or `401`, and opens sign-in again. A page refresh requires signing in again. `.env.example` contains local placeholders that must be replaced; it does not contain real credentials.
 
-## Running
+## Verify health and generate a document
 
-With MySQL available and `DB_PASSWORD` set, run `./mvnw.cmd spring-boot:run` on Windows or `./mvnw spring-boot:run` on Unix-like systems. The configured application uses port 8080 by default. Startup and database connectivity depend on the local MySQL service and credentials.
+With the Docker Compose stack running, check the public health endpoint:
+
+```powershell
+Invoke-RestMethod http://localhost:8081/actuator/health
+```
+
+The response should report `UP`. For a direct backend run, use `http://localhost:8080/actuator/health` instead.
+
+The frontend opens a sign-in dialog and sends credentials to `POST /api/auth/login`. The configured environment account is not stored in this README. A successful login returns a signed JWT; the frontend keeps it in memory and sends `Authorization: Bearer <accessToken>` on protected requests. The token is cleared when it expires or a protected request returns `401`; signing in again is required after a page refresh. Only login and `/actuator/health` are public.
+
+Main workflow:
+
+1. Sign in using the configured `APP_AUTH_USERNAME` and `APP_AUTH_PASSWORD`.
+2. Create a template from the professional invoice/certificate preset or enter HTML, CSS, and sample JSON. The editor validates JSON and provides an unsaved draft PDF preview.
+3. Open **Generate document**, select a template, enter a non-empty JSON object, and queue the request. `POST /api/documents` returns `202 Accepted` with the document ID and `QUEUED` status.
+4. Follow progress in the dashboard, history, or `GET /api/documents/{id}`. The worker transitions the job through `RENDERING` to `READY` or `FAILED`.
+5. Download the PDF from the document details page when its status is `READY`.
+
+For the local development server outside Compose, with MySQL, RabbitMQ, SeaweedFS (unless using the explicit `local-storage` profile), and all required environment variables available in the current shell, run `./mvnw.cmd spring-boot:run` on Windows or `./mvnw spring-boot:run` on Unix-like systems. The direct backend uses port `8080` by default. In another shell, start the frontend with the commands in the React frontend section. The `.env` file is not automatically imported by either shell process.
 
 ## Testing
 
-Run `./mvnw.cmd clean verify` on Windows or `./mvnw clean verify` on Unix-like systems. The latest complete backend run executed **171 tests: 168 passed, 0 failures, 0 errors, 3 skipped; BUILD SUCCESS**, on Java 27.0.1.1. The skipped tests are the optional live SeaweedFS integration test and the opt-in H2 and MySQL performance tests. Frontend `npm test`: **20 passed**; `npm run build`: **passed** with a non-blocking large-chunk advisory. This environment required a project-local temporary directory and a process-level Mockito Java agent because C: had no free space for JVM temporary files and Mockito self-attachment failed.
+Use Java 27 for backend commands. On Windows:
+
+```powershell
+.\mvnw.cmd clean verify
+```
+
+On macOS/Linux:
+
+```sh
+./mvnw clean verify
+```
+
+To verify frontend tests and the production bundle:
+
+```sh
+cd frontend
+npm ci
+npm test
+npm run build
+```
+
+Latest final verification on Java 27.0.1.1: `./mvnw.cmd clean verify` completed with **BUILD SUCCESS** (175 tests, 0 failures, 0 errors, 3 skipped). The first attempt hit a JVM native-memory allocation failure during test compilation; bounding Maven heap and compiler concurrency resolved it without code changes. Frontend `npm test` initially hit Vitest worker `ERR_IPC_CHANNEL_CLOSED`; `npm test -- --maxWorkers=1` passed **20 tests across 7 files**. `npm run build` succeeded; Vite emitted a non-blocking large JavaScript chunk advisory. Normal tests do not require a running RabbitMQ or SeaweedFS service; live storage and performance tests are opt-in.
 
 ### Code coverage
 
-JaCoCo 0.8.16 runs with Maven tests and creates HTML and XML reports during `verify`. Open `target/site/jacoco/index.html` for the navigable report; the XML report is at `target/site/jacoco/jacoco.xml`. The latest run measured **99.11% line coverage (1,111/1,121)** and **88.55% branch coverage (402/454)**. The report does not confirm 100% line coverage. No coverage threshold is enforced.
+JaCoCo 0.8.16 runs with Maven tests and creates HTML and XML reports during `verify`. Open `target/site/jacoco/index.html` for the navigable report; the XML report is at `target/site/jacoco/jacoco.xml`. Latest generated JaCoCo report: **99.12% line coverage (1,122/1,132)** and **88.65% branch coverage (406/458)**. This does not confirm 100% line coverage. No coverage threshold is enforced.
 
 ### Mutation testing
 
-PIT 1.31.1 is configured for the service package only, with JUnit 5 test discovery through `pitest-junit5-plugin` 1.2.3. Configuration, DTO, entity, and other non-service packages are outside the mutation target. Run `./mvnw.cmd test-compile org.pitest:pitest-maven:1.31.1:mutationCoverage` on Windows or the equivalent `./mvnw` command on Unix-like systems. The HTML report is written to `target/pit-reports/index.html`. The latest Java 27 run examined 13 service classes and **317 mutations: 262 killed, 83% mutation coverage, 83% test strength (262/315)**. PIT reported 2 mutations with no coverage. No threshold is enforced.
+PIT 1.31.1 is configured for the service package only, with JUnit 5 test discovery through `pitest-junit5-plugin` 1.2.3. Configuration, DTO, entity, and other non-service packages are outside the mutation target. Run `./mvnw.cmd -Dpit=true org.pitest:pitest-maven:mutationCoverage` on Windows or `./mvnw -Dpit=true org.pitest:pitest-maven:mutationCoverage` on Unix-like systems. The HTML report is written to `target/pit-reports/index.html`. Latest Java 27 run completed with **BUILD SUCCESS**, killing **267 of 322 mutations (83%)**. No threshold is enforced.
 
 JaCoCo's remaining uncovered source lines are:
 
@@ -286,14 +355,27 @@ The invoice preset expects `company`, `invoiceNumber`, `invoiceDate`, `customer`
 
 The certificate preset includes organization, recipient, achievement/course, description, issue date, certificate ID, and an authorized signer/signature area. Both presets use Mustache placeholders and repeating sections supported by the existing renderer and generate PDFs through the existing Flying Saucer/OpenPDF adapter.
 
-## Docker and CI/CD
+## Docker and GitHub Actions CI
 
-Docker Compose infrastructure for local RabbitMQ and SeaweedFS is present. A container image for the Spring Boot application, GitHub Actions, and Jenkins pipelines are **planned**. The intended pipeline will compile and test on changes, build a container image, and publish/deploy it using secrets managed by the CI environment.
+The root `Dockerfile` builds the Java 27 Spring Boot JAR with Maven Wrapper and runs it as a non-root user. `frontend/Dockerfile` builds the Vite app with Node.js 22 and serves it with Nginx, which provides SPA fallback and proxies `/api/` to the backend. `docker-compose.yml` runs these apps with MySQL 8, RabbitMQ, and SeaweedFS. Health checks and service dependencies gate startup; MySQL, RabbitMQ, and SeaweedFS use named persistent volumes. Frontend default URL is `http://localhost:3003`; backend is `http://localhost:8081`; MySQL is `localhost:3307`; RabbitMQ is `localhost:5672` (management `http://localhost:15672`); SeaweedFS API is `http://localhost:8333`.
 
-## AWS deployment plan
+The local workflow is to copy `.env.example` to `.env`, replace its placeholders, then run `docker compose --env-file .env up --build -d`. Check startup with `docker compose --env-file .env ps` and verify backend health at `http://localhost:8081/actuator/health`. Stop without deleting persistent data with `docker compose --env-file .env down`; do not use `--volumes` unless data removal is intended.
 
-**Planned:** deploy the Spring Boot API and generation worker as container workloads (for example, ECS), use managed MySQL (RDS), managed RabbitMQ (Amazon MQ), and S3-compatible object storage. Put secrets in AWS Secrets Manager or Parameter Store, serve the frontend through a static hosting/CDN setup, and configure TLS, logs, health checks, backups, and least-privilege IAM. This deployment has not been provisioned or tested.
+`.github/workflows/ci.yml` configures GitHub Actions on pushes to `main` and pull requests targeting `main`. It sets up Temurin Java 27 and Node.js 22, runs frontend `npm ci`, `npm test`, and `npm run build`, runs `./mvnw clean verify`, runs PIT mutation testing, and uploads Surefire, JaCoCo, and PIT report artifacts. GitHub Actions remains the configured CI workflow; a hosted workflow success has not been verified. No Jenkins setup is planned.
 
+## Known limitations and pending work
+
+- The configured login is one application-level account; persisted users, document ownership, multi-tenant access control, and refresh tokens are not implemented.
+- The database row is committed before RabbitMQ publishing. A process interruption between those operations can leave a `QUEUED` row without a message; a transactional outbox or reconciliation process is pending.
+- Retry and dead-letter routing are configured, but an operator-facing dead-letter inspection/replay workflow is not implemented. Live RabbitMQ broker integration is not part of the normal automated suite.
+- When a PDF object is missing from storage, the API returns `404`, but the document can remain `READY`; automatic repair/reconciliation is not implemented.
+- Schema scripts under `src/main/resources/db/manual/` are manual, and Hibernate currently uses `ddl-auto=update`. A managed production migration process remains pending.
+- The automated frontend suite is Vitest-based; there is no browser E2E suite. The latest full backend verification and coverage run is recorded below.
+- The GitHub Actions workflow is configured locally, but a successful hosted GitHub Actions run has not been verified. Render is the planned deployment platform; deployment has not started and is not complete.
+
+## Deployment plan
+
+**Planned platform: Render.** Deployment has not started and is not complete. Render service configuration, external database/message/storage provisioning, environment secrets, health checks, and rollback procedures remain pending. No AWS deployment is planned.
 ## Progress checklist
 
 - [x] Spring Boot Maven project initialized.
@@ -309,7 +391,7 @@ Docker Compose infrastructure for local RabbitMQ and SeaweedFS is present. A con
 - [x] Editable professional invoice and certificate template presets with validated invoice calculations.
 - [x] Day 5 complete Maven test suite: 22 passed, 0 failures, 0 errors; BUILD SUCCESS.
 - [x] RabbitMQ configuration tests: 3 passed, verifying durable queue, direct exchange, and routing-key binding.
-- [x] React frontend in `frontend/` (dashboard, template management and preview, generation, history with date filters, details, PDF download, JWT sign-in, and invoice/certificate presets); latest `npm test` passed 20 tests and `npm run build` succeeded.
+- [x] React frontend in `frontend/` (dashboard, template management and preview, generation, history with date filters, details, PDF download, JWT sign-in, and invoice/certificate presets); latest `npm test -- --maxWorkers=1` passed 20 tests across 7 files, and `npm run build` succeeded with a non-blocking large-chunk advisory.
 - [x] Local Docker Compose configuration for RabbitMQ and SeaweedFS; Compose config validation succeeded.
 - [x] Container runtime verification reported by the user: RabbitMQ Up and healthy; SeaweedFS Up and running; successful startup logs and image pulls.
 - [x] RabbitMQ AMQP dependency, environment-based connection settings, and durable queue/exchange/binding configuration.
@@ -322,14 +404,16 @@ Docker Compose infrastructure for local RabbitMQ and SeaweedFS is present. A con
 - [x] `GET /api/documents` returns DTO-based history with pagination, status/template/date filters, inclusive date bounds, newest-first ordering, and invalid-query responses.
 - [x] `GET /api/documents/{id}` returns document metadata as a DTO; `GET /api/documents/{id}/download` serves ready PDFs through `DocumentStorage`.
 - [x] Document creation unit, validation, and H2-backed integration tests.
-- [x] Latest full Maven suite: 74 tests, 0 failures, 0 errors, 1 optional integration test skipped; BUILD SUCCESS (temporary JDK 24 override; verify under configured JDK 27).
+- [x] Latest full backend `clean verify`: 175 tests, 0 failures, 0 errors, 3 skipped; BUILD SUCCESS on Java 27.0.1.1.
+- [x] Targeted worker and repository tests after the claim-failure fix: 22 passed, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS.
 - [x] Asynchronous worker unit tests cover state transitions, rendering/storage failures, and duplicate deliveries.
 - [x] SeaweedFS S3-compatible storage adapter with mocked upload/read/delete and bucket provisioning tests.
 - [x] Actual SeaweedFS bucket access and PDF upload/read/delete verification via the opt-in integration test.
 - [ ] Live RabbitMQ integration verification.
 - [x] JWT login/token API and JWT protection for API routes, with `/api/auth/login` and `/actuator/health` public.
-- [ ] Application container image and CI/CD.
-- [ ] AWS deployment and verification.
+- [x] Backend and frontend Dockerfiles plus full-stack Docker Compose services and health checks.
+- [x] GitHub Actions workflow configuration for frontend tests/build, backend verify, PIT, and report artifacts; hosted run not verified.
+- [ ] Render deployment and verification (not started).
 - [x] GitHub repository initialized and project commits pushed.
 
 Latest recorded Git commit: `706f1c7`.

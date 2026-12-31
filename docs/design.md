@@ -1,109 +1,175 @@
 # System Design — Document Generation (PDF)
 
-> This document describes the initial target design. Sections marked **Planned** are not yet implemented. The current implementation is limited to the initialized Spring Boot project, its MySQL properties/package skeleton, and the initial template entity.
+This document describes the implementation present in the repository. It replaces the original early-stage design snapshot. It does not describe an AWS deployment or unimplemented production capabilities as complete.
 
-## Problem statement
+## 1. System architecture
 
-Teams need a consistent way to define reusable business document layouts and produce PDFs from structured data. The application will centralize template content and provide a repeatable, auditable generation flow.
+The application has a React single-page frontend and a Spring Boot REST backend. The backend process hosts the HTTP API and the RabbitMQ listener/worker. MySQL stores templates, immutable template versions, document requests, snapshots, statuses, and PDF metadata. PDF bytes are stored through a `DocumentStorage` adapter, with SeaweedFS S3-compatible storage selected by the default `seaweedfs` profile and local filesystem storage available through `local-storage`.
 
-## Requirements
+```mermaid
+flowchart LR
+    Browser[Browser]
+    Frontend[React + TypeScript SPA\nVite build, Mantine UI]
+    Nginx[Nginx\nSPA fallback and /api proxy]
+    API[Spring Boot API\nControllers, DTOs, services]
+    DB[(MySQL 8\nTemplates, versions, documents)]
+    MQ[(RabbitMQ\nDurable generation queue)]
+    Worker[Spring AMQP listener\nDocumentGenerationWorker]
+    Render[MustacheTemplateRenderer\nFlyingSaucerPdfRenderer]
+    Storage[DocumentStorage]
+    Seaweed[(SeaweedFS S3 API)]
+    Local[(Local filesystem\nexplicit profile)]
 
-### Functional requirements
+    Browser --> Frontend
+    Frontend --> Nginx
+    Nginx -->|/api/*| API
+    API --> DB
+    API -->|publish job| MQ
+    MQ --> Worker
+    Worker --> DB
+    Worker --> Render
+    Render --> Worker
+    Worker --> Storage
+    Storage --> Seaweed
+    Storage -. selected only with local-storage profile .-> Local
+    API -->|details, history, authorized download| DB
+    API -->|PDF bytes via DocumentStorage| Storage
+```
 
-- **In progress:** Represent invoice and certificate templates with HTML, CSS, sample data, and timestamps.
-- **Planned:** Manage templates with create/read/update/delete operations and preview rendered output.
-- **Planned:** Accept generation requests containing a template identifier and document data.
-- **Planned:** Produce and retrieve a PDF, including status for asynchronous work.
-- **Planned:** Authenticate users and protect template/generation operations.
+The queue listener is part of the backend application, rather than a separately deployed worker service. The synchronous saved-template PDF endpoint also remains available.
 
-### Non-functional requirements
+## 2. Backend layers and API surface
 
-- Keep controllers, application services, persistence, rendering, and integrations independently testable.
-- Validate request data and provide stable error responses.
-- Keep secrets out of source control and use least-privilege access.
-- Make generation work observable and resilient to transient integration failures.
-- Allow rendering workers and API instances to scale independently.
+The backend uses constructor injection and separates HTTP, request/response models, use cases, persistence, and integration adapters.
 
-## High-level component architecture
+- **Controllers** translate HTTP requests and responses. `TemplateController` exposes template CRUD, saved-template PDF generation, and draft PDF preview. `DocumentController` exposes document creation, history, details, template-version snapshot retrieval, and PDF download. `AuthController` exposes login.
+- **DTOs** define API contracts and validation. Controllers do not return JPA entities. Template and document requests validate required fields and JSON-object data. `GlobalExceptionHandler` maps validation and application failures into structured API errors.
+- **Services** implement use cases. `TemplateServiceImpl` validates and manages templates; `TemplateVersionService` creates and reads versions; `DocumentCreationServiceImpl` snapshots and queues requests; `DocumentHistoryServiceImpl` validates and queries filters; `DocumentReadServiceImpl` serves details, historical snapshots, and stored PDF content; `DocumentGenerationServiceImpl` coordinates synchronous and draft rendering; `DocumentGenerationWorker` coordinates asynchronous rendering and state updates.
+- **Repositories** use Spring Data JPA. `DocTemplateRepository`, `DocTemplateVersionRepository`, and `DocumentRepository` isolate database access. `DocumentRepository` includes history and conditional status-transition queries.
+- **Integration interfaces** include `TemplateRenderer`, `PdfRenderer`, `PdfPageCounter`, and `DocumentStorage`. Their concrete implementations are separate from controllers and application services.
 
-**Planned:** React/TypeScript frontend → Spring Boot REST API → application services. Template services use Spring Data JPA repositories and MySQL. Generation services use a renderer adapter (Thymeleaf plus Flying Saucer/OpenPDF), and can submit jobs to RabbitMQ. A worker renders documents and writes PDF objects to MinIO; metadata/status is held in MySQL. Spring Security with JWT protects API routes.
+Important routes include:
 
-**Implemented:** Spring Boot application and package skeleton; MySQL properties; first JPA entity work. There is no implemented API, frontend, renderer, queue, object-store integration, or JWT authentication flow at this stage.
+| Method and path | Behavior |
+| --- | --- |
+| `POST /api/auth/login` | Validate configured application credentials and return a short-lived Bearer token. |
+| `POST /api/templates` | Validate and create a template, including its first immutable version. |
+| `GET /api/templates`, `GET /api/templates/{id}` | Read template DTOs. |
+| `PUT /api/templates/{id}`, `DELETE /api/templates/{id}` | Update a template and append a version, or delete it. |
+| `POST /api/templates/{id}/pdf` | Synchronously render a saved template as PDF. |
+| `POST /api/templates/preview/pdf` | Render an unsaved draft without creating a template version. |
+| `POST /api/documents` | Persist a document request and snapshot, then publish an asynchronous job; returns `202 Accepted`. |
+| `GET /api/documents` | Paginated history with status, template, and inclusive date filters. |
+| `GET /api/documents/{id}` | Read document metadata and status. |
+| `GET /api/documents/{id}/template-version` | Read the historical template snapshot captured for the document. |
+| `GET /api/documents/{id}/download` | Stream the PDF when the document is `READY`. |
 
-## Request and PDF generation data flow
+## 3. React frontend
 
-**Planned flow:**
+The `frontend/` application uses React and TypeScript, Vite, Mantine UI, React Router, TanStack Query, and Axios. `frontend/src/app/` configures the app and router; `components/` contains shared layout and state/status UI; `pages/` implements dashboard, templates, generation, history, document details, and not-found views; `features/` contains API and preset modules; `lib/` contains the Axios client, JSON helpers, error handling, and download helpers.
 
-1. Client submits a generation request with a template ID and validated data.
-2. API authenticates the caller and validates the request and template availability.
-3. API records a generation job and publishes its identifier to RabbitMQ.
-4. A worker loads the template, merges data into HTML, applies CSS, and renders a PDF.
-5. Worker stores the PDF in MinIO and updates the job status/object reference in MySQL.
-6. Client checks job status and receives an authorized download link or streams the PDF through the API.
+The template editor provides invoice and certificate presets, editable HTML and CSS, formatted sample JSON with immediate validation, and a debounced draft PDF preview. The document history page uses backend pagination and filters; the dashboard requests document counts and recent activity from the API. PDF downloads are initiated from document details. Nginx serves the SPA and forwards same-origin `/api/` requests to the backend.
 
-Queue publication and database updates should be made reliable (for example, an outbox approach if needed) before claiming durable job delivery. The flow is not implemented yet.
+The access token is kept in JavaScript memory for the current tab, sent as `Authorization: Bearer ...`, and cleared on expiry or an unauthorized response. It is not persisted in browser storage. Frontend automated tests use Vitest. No browser end-to-end suite is present in the repository.
 
-## Initial database entities and relationships
+## 4. Template validation and immutable versioning
 
-- **DocTemplate (initial entity):** `id`, unique `name`, `type` (`INVOICE` or `CERTIFICATE`), `html`, `css`, `sampleData`, `createdAt`, `updatedAt`.
-- **GeneratedDocument (planned):** job ID, template reference, status, object key, timestamps, and error summary. Many generated documents may use one template.
-- **User (planned):** identity and authorization information, subject to the chosen authentication approach.
+`TemplateServiceImpl` calls `TemplateValidationService` before create and update. The shared validation path checks that HTML is well-formed XHTML, validates sample/request JSON objects, checks Mustache-style placeholders (including nested values and repeating sections), and supports an explicit optional-placeholder comment syntax. The same validation is used for saved and draft previews and document generation before PDF rendering. Validation failures are converted to readable structured client errors without returning stack traces.
 
-Only `DocTemplate` is in scope for the current implementation step. No relationship to a generation entity is currently defined.
+Creating a template writes the current `doc_templates` row and version 1. Updating a template changes the current row and appends a new `doc_template_versions` row; it does not overwrite earlier version content. `DocTemplateVersion` is marked Hibernate `@Immutable`, its content fields are non-updatable, and `(template_id, version_number)` is unique. `DocTemplate.currentVersionNumber` identifies the current version.
 
-## Proposed API contracts
+Document creation captures the selected version ID and a JSON snapshot containing the template identity, version number, name, type, HTML, CSS, sample data, and capture time. The original request JSON is stored separately. The worker uses the snapshot for rendering, so later template edits do not change already queued document content. Existing records are handled by the manual template-version migration, which backfills version 1 and snapshots for existing documents.
 
-These are proposed, not implemented. Exact DTOs and status codes will be finalized with the API implementation.
+The repository also contains editable invoice and certificate presets. Invoice line totals and invoice totals are prepared by `InvoiceDataCalculator`; the template displays the calculated data rather than hardcoding totals. The certificate preset provides organization, recipient, achievement, issue date, certificate ID, and signer fields.
 
-| Method and path | Purpose | Example payload/result |
+## 5. PDF rendering
+
+`MustacheTemplateRenderer` is the application’s Mustache-style HTML renderer. It supports values, nested properties, and repeating sections. It is not Thymeleaf. The renderer composes the validated template HTML and CSS; `FlyingSaucerPdfRenderer` converts the resulting XHTML to PDF using Flying Saucer and OpenPDF. `OpenPdfPageCounter` reads page count from generated PDF bytes.
+
+Both synchronous PDF generation and the asynchronous worker reuse these abstractions. The draft-preview endpoint accepts current unsaved `html`, `css`, and `data`, validates and renders them without saving a template or creating a version.
+
+## 6. RabbitMQ asynchronous generation and failure handling
+
+`DocumentGenerationProducer` publishes a small JSON `DocumentGenerationMessage` through `RabbitTemplate` to the durable direct exchange `document-generation.exchange` with routing key `document-generation.generate`. The message contains a job UUID, template ID, request time, and metadata; the numeric database document ID is carried in `metadata.documentId`. PDF bytes are not placed on the queue.
+
+`DocumentGenerationConsumer` listens to `document-generation.queue` with the Jackson JSON message converter and delegates to `DocumentGenerationWorker`. The worker uses a conditional database update to claim `QUEUED` or retryable `FAILED` records as `RENDERING`; a competing delivery cannot claim the same row. A delivery that finds `READY` or another worker’s `RENDERING` row is treated as an idempotent no-op. After render and storage, a conditional update sets `READY`, `fileKey`, `sizeBytes`, `pages`, and `finishedAt`. Processing exceptions attempt to set `FAILED`, `lastError`, and `finishedAt`, and then propagate to the listener container.
+
+The worker does not keep a database transaction open across HTML/PDF rendering or object storage. Claim, success, and failure status changes are separate repository transactions. Claim-path exceptions are also handled: a failure update is attempted only while the row is still `QUEUED` or `FAILED`, so it cannot overwrite a concurrent `RENDERING` worker.
+
+`application.properties` enables listener retries with a configured retry limit and backoff, disables automatic requeue after rejection, and `RabbitMqConfig` republishes exhausted messages to the durable `document-generation.dead-letter.queue` through its dead-letter exchange and binding. This is configured failure handling; the repository does not include a dead-letter replay/operator workflow or an outbox implementation.
+
+Document metadata is committed before RabbitMQ publish. A publish exception is handled by marking the persisted document `FAILED`. There is still a database/queue dual-write window: a process interruption after database commit and before publish can leave a queued row without a message. A transactional outbox would close that gap.
+
+## 7. SeaweedFS and local storage
+
+`DocumentStorage` defines PDF store, read, and delete operations. The default `seaweedfs` Spring profile configures the AWS SDK for Java 2.x S3 client with endpoint, access key, secret key, region, and bucket from environment-backed properties. `SeaweedFsDocumentStorage` checks the bucket at startup and creates it when absent; it stores PDFs with `application/pdf` and a stable `documents/{id}.pdf` object key. It does not silently switch storage providers after a SeaweedFS failure.
+
+`LocalFileDocumentStorage` is available under the explicit `local-storage` profile. It uses a configured local directory, validates resolved keys, and writes through a temporary file with an atomic-move fallback. SeaweedFS is the configured local Compose object store. MinIO is not used.
+
+## 8. MySQL schema, relationships, and indexes
+
+The primary schema is:
+
+- `doc_templates`: current editable template content, unique name, timestamps, type, and current version number.
+- `doc_template_versions`: immutable template content snapshots, with a required foreign key to `doc_templates` and a unique `(template_id, version_number)` constraint.
+- `documents`: a many-to-one template reference, optional template-version reference, required MySQL JSON request data, JSON template snapshot, status, PDF metadata, errors, and timestamps. Size and page constraints are represented in the entity mapping.
+
+The document history indexes declared in `Document` and in `src/main/resources/db/manual/002_document_history_performance_indexes.sql` are `idx_documents_created_at`, `idx_documents_status_created_at`, `idx_documents_template_created_at`, and `idx_documents_status_template_created_at`. The template-version migration is `src/main/resources/db/manual/001_template_versions_and_document_snapshots.sql`; it backfills existing template versions and document snapshots without deleting records. These are manual SQL migration scripts, not Flyway or Liquibase migrations. The application also currently uses `spring.jpa.hibernate.ddl-auto=update`, so production schema changes still need a controlled migration policy.
+
+## 9. JWT authentication and protected APIs
+
+`SecurityConfig` is stateless and uses Spring Security’s OAuth2 resource-server JWT support. `POST /api/auth/login` validates one application username/password configured through environment-backed `JwtSecurityProperties`; `JwtTokenService` issues a signed HS256 access token with an issuer and configured expiry. The signing key is supplied as Base64 configuration. Basic and form authentication are disabled.
+
+Only `/api/auth/login` and `/actuator/health` are public. Other routes, including template and document APIs, require a valid Bearer token. Authentication and access-denied handlers return structured JSON responses. This is a single configured in-memory application account; per-user persistence, document ownership, and role-based authorization are not implemented.
+
+## 10. Full document-generation flow
+
+1. The frontend signs in through `/api/auth/login`; the in-memory token is attached to subsequent API calls.
+2. The user chooses a template and submits a JSON object to `POST /api/documents`.
+3. `DocumentCreationServiceImpl` loads the template’s current immutable version and validates the request against its XHTML and placeholders.
+4. The service persists the request JSON, template-version foreign key, and full template snapshot as a `QUEUED` document before publishing the RabbitMQ job.
+5. `DocumentGenerationConsumer` converts the JSON message and invokes the worker.
+6. The worker atomically claims the row as `RENDERING`, loads the document and snapshot, revalidates/prepares data, renders Mustache HTML, converts it to PDF, and counts pages.
+7. `DocumentStorage` writes the PDF to SeaweedFS (or the explicitly selected local adapter) and returns a stable file key.
+8. The worker updates document metadata and status to `READY`. Failures are recorded as `FAILED` where the conditional state transition succeeds, then propagated for configured RabbitMQ retry/dead-letter handling.
+9. The frontend reads paginated history or details. `GET /api/documents/{id}/download` returns `application/pdf` only for a `READY` document and reads bytes through `DocumentStorage`.
+
+The synchronous `POST /api/templates/{id}/pdf` route separately loads and renders a saved template immediately. Draft preview uses a supplied unsaved template and does not create a version.
+
+## 11. Docker Compose architecture and ports
+
+`docker-compose.yml` defines MySQL 8, RabbitMQ with management, SeaweedFS mini mode, the backend, and the frontend on the `document-generation-network`. Named volumes retain MySQL, RabbitMQ, and SeaweedFS data. Services have health checks and backend startup depends on healthy infrastructure; frontend startup depends on backend health.
+
+| Service | Host access | Container port / service address |
 | --- | --- | --- |
-| `POST /api/templates` | Create a template | `{name, type, html, css, sampleData}` → template representation |
-| `GET /api/templates` | List templates, optionally filter by type | List of template summaries |
-| `GET /api/templates/{id}` | Read template | Template representation |
-| `PUT /api/templates/{id}` | Update template | Updated template representation |
-| `DELETE /api/templates/{id}` | Delete template | No content on success |
-| `POST /api/documents` | Request PDF generation | `{templateId, data}` → `{jobId, status}` |
-| `GET /api/documents/{jobId}` | Check generation status | `{jobId, status, downloadUrl?}` |
-| `GET /api/documents/{jobId}/download` | Download generated PDF | `application/pdf` response |
+| Frontend | `http://localhost:3003` by default (`FRONTEND_HOST_PORT`) | Nginx port 80 |
+| Backend | `http://localhost:8081` by default (`BACKEND_HOST_PORT`) | API port 8080; Compose service `backend:8080` |
+| MySQL | `localhost:3307` by default (`MYSQL_HOST_PORT`) | MySQL port 3306; Compose service `mysql:3306` |
+| RabbitMQ AMQP | `localhost:5672` | Compose service `rabbitmq:5672` |
+| RabbitMQ management | `http://localhost:15672` | Management port 15672 |
+| SeaweedFS S3-compatible API | `http://localhost:8333` | Compose service `seaweedfs:8333` |
 
-## Technology choices and reasons
+The backend connects to dependencies by Compose service names. Nginx proxies `/api/` to `backend:8080` and falls back to `index.html` for SPA routes. Backend and frontend Dockerfiles use multi-stage builds. The backend build and runtime use `eclipse-temurin:27-jdk`; the runtime runs as a non-root user. The frontend uses Node.js 22 for its Vite build and Nginx for serving.
 
-- **Java / Spring Boot / Maven:** established backend stack and dependency/build management already selected for the project.
-- **Spring Data JPA / MySQL:** relational persistence for template metadata and generation state; MySQL properties already exist.
-- **Thymeleaf and Flying Saucer/OpenPDF:** planned HTML template processing and PDF rendering path; not yet configured or verified.
-- **RabbitMQ:** planned queue for decoupling request handling from potentially slow rendering.
-- **MinIO:** planned S3-compatible object storage for generated PDFs.
-- **React / TypeScript:** planned client UI with typed API interaction.
-- **Spring Security / JWT:** planned API authentication and authorization; security dependency exists, but the flow is not implemented.
+## 12. GitHub Actions CI
 
-## SOLID principles and patterns planned
+`.github/workflows/ci.yml` defines a GitHub-hosted Ubuntu job triggered by pushes to `main` and pull requests targeting `main`. It configures Temurin Java 27 and Node.js 22, installs frontend dependencies with `npm ci`, runs `npm test` and `npm run build`, runs `./mvnw clean verify`, and runs PIT mutation testing. It uploads Surefire, JaCoCo, and PIT report artifacts even when a prior step fails. No Jenkins service or Jenkins installation is part of this deployment design. Workflow execution status depends on the workflow being present in the remote repository and on GitHub Actions running it; this document does not assert a successful remote run.
 
-- **Single Responsibility:** controllers translate HTTP, services coordinate use cases, repositories persist, and renderer/storage adapters integrate external systems.
-- **Open/Closed and Dependency Inversion:** define interfaces around rendering, message publishing, and object storage so implementations can be replaced.
-- **Interface Segregation:** keep integration interfaces narrow and use-case focused.
-- **Liskov Substitution:** implementations of each integration interface should preserve its documented behavior.
-- **Strategy:** select rendering behavior by supported template/document type if implementations diverge.
-- **Adapter:** wrap PDF, RabbitMQ, and MinIO libraries behind application-owned interfaces.
-- **Repository:** isolate persistence access through Spring Data repositories.
+## 13. Performance testing with 100K records
 
-These are design intentions, not evidence that those abstractions have been implemented.
+`scripts/performance/seed-documents-100k.sql` is an additive, repeatable seed script for the separate `document_generation_perf` database and the dataset key `document-history-100k-v1`. It inserts document metadata, template/version relationships, varied statuses and timestamps, and representative file metadata; it does not create PDF files. Its unique seed key/sequence makes reruns idempotent for that dataset.
 
-## Security considerations
+`DocumentHistoryMySqlPerformanceTest` is opt-in through `-Ddocument.performance.mysql=true`. It targets only `document_generation_perf`, sets Hibernate DDL generation to `none`, disables Rabbit listeners, verifies the expected seed count and history indexes, and checks MySQL `EXPLAIN` for the unfiltered and combined filter queries. It performs 5 warm-up and 30 measured MockMvc requests for each scenario: unfiltered page size 100, and `READY` plus template and date filters at page size 100. It prints average and p95 latency. Credentials are external through `DOCUMENT_PERF_DB_USERNAME` and `DOCUMENT_PERF_DB_PASSWORD`. The normal H2 history performance test remains separate. The benchmark does not seed or mutate records while it runs.
 
-- Keep DB, JWT, RabbitMQ, and object-storage credentials outside source control.
-- Validate and constrain template and generation inputs; treat HTML/CSS and user data as untrusted.
-- Protect endpoints with authentication and role/ownership checks; use short-lived signed download URLs or authorized streaming.
-- Use TLS in deployed environments, least-privilege service identities, and avoid logging document contents or secrets.
-- Define limits for template size and generation payloads to reduce resource abuse.
+## 14. Known limitations and production considerations
 
-## Failure handling and retry strategy
-
-**Planned:** return consistent validation and server errors from the API; record a terminal or retryable status for each generation job; retry transient queue, database, and storage failures with bounded exponential backoff; route repeatedly failing messages to a dead-letter queue; make worker processing idempotent using job IDs; and retain diagnostic logs without sensitive payloads. Retry limits and timeout values remain to be selected and tested.
-
-## Scalability considerations
-
-**Planned:** keep API and worker processes stateless where practical; scale workers horizontally based on queue depth; store PDF bytes in object storage rather than MySQL; add indexes for template lookup and job status; and apply retention policies to generated files. Capacity and performance targets have not yet been measured.
-
-## Deployment architecture
-
-**Planned:** Docker Compose for local MySQL, RabbitMQ, and MinIO; CI with GitHub Actions and/or Jenkins for build and test; container deployment to AWS (for example ECS), managed MySQL through RDS, Amazon MQ for RabbitMQ, and suitable object storage. Use AWS Secrets Manager/Parameter Store, TLS, health checks, backups, and centralized logs. No containers, pipeline, or AWS resources are currently implemented or deployed.
+- No AWS resources have been provisioned and no AWS deployment is implemented here. TLS termination, production secret management, service identities, backups, monitoring, scaling, and deployment rollback need a separate deployment design and runbook.
+- Database persistence and RabbitMQ publish are not atomic. The queued-record/message gap requires a transactional outbox or equivalent recovery process for stronger delivery guarantees.
+- The RabbitMQ dead-letter queue is configured, but no dead-letter inspection/replay workflow is implemented.
+- A document whose database status is `READY` but whose object is missing remains `READY`; download reports the storage/object failure, but no repair or reconciliation process changes its status.
+- A single environment-configured application account is used. There are no persisted users, document ownership checks, or multi-tenant authorization rules.
+- `ddl-auto=update` is enabled and SQL migrations are manual. Production schema evolution should use a controlled, reviewed migration process and should not rely on automatic Hibernate DDL updates.
+- The RabbitMQ listener runs within the backend application. It is not a separately deployable worker service.
+- Frontend tests are component/unit tests; no browser E2E suite is present. Optional MySQL and live SeaweedFS integration tests require their external services and environment configuration.
+- The local filesystem adapter is available for explicit local use; it is not a distributed or production object store.
+- Production hardening should include payload/template size limits, rate limiting, TLS, retention and deletion policy, queue/DLQ operations, object/database reconciliation, observability, and restore-tested backups.

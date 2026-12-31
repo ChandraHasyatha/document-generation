@@ -164,6 +164,46 @@ class DocumentGenerationWorkerTest {
     }
 
     @Test
+    void claimFailureMarksQueuedDocumentFailedAndPropagates() {
+        IllegalStateException claimFailure = new IllegalStateException("claim update unavailable");
+        when(documentRepository.claimForRendering(
+                DOCUMENT_ID, DocumentStatus.QUEUED, DocumentStatus.FAILED, DocumentStatus.RENDERING))
+                .thenThrow(claimFailure);
+        when(documentRepository.markClaimFailed(
+                eq(DOCUMENT_ID), eq("claim update unavailable"), any(),
+                eq(DocumentStatus.QUEUED), eq(DocumentStatus.FAILED))).thenReturn(1);
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> worker.process(message));
+
+        assertSame(claimFailure, thrown);
+        verify(documentRepository).markClaimFailed(
+                eq(DOCUMENT_ID), eq("claim update unavailable"), any(),
+                eq(DocumentStatus.QUEUED), eq(DocumentStatus.FAILED));
+        verify(documentRepository, never()).findWithTemplateById(DOCUMENT_ID);
+        verify(documentRepository, never()).markFailed(any(), any(), any(), any(), any());
+        verify(templateRenderer, never()).render(any(), any(), any());
+        verify(documentStorage, never()).store(any(), any());
+    }
+
+    @Test
+    void claimFailurePreservesOriginalExceptionWhenFailureStatusCannotBeUpdated() {
+        IllegalStateException claimFailure = new IllegalStateException("claim update unavailable");
+        RuntimeException statusFailure = new IllegalStateException("status update unavailable");
+        when(documentRepository.claimForRendering(
+                DOCUMENT_ID, DocumentStatus.QUEUED, DocumentStatus.FAILED, DocumentStatus.RENDERING))
+                .thenThrow(claimFailure);
+        when(documentRepository.markClaimFailed(
+                eq(DOCUMENT_ID), eq("claim update unavailable"), any(),
+                eq(DocumentStatus.QUEUED), eq(DocumentStatus.FAILED))).thenThrow(statusFailure);
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> worker.process(message));
+
+        assertSame(claimFailure, thrown);
+        assertEquals(1, thrown.getSuppressed().length);
+        assertSame(statusFailure, thrown.getSuppressed()[0]);
+    }
+
+    @Test
     void storageFailureMarksDocumentFailedAndPropagates() {
         when(documentRepository.claimForRendering(
                 DOCUMENT_ID, DocumentStatus.QUEUED, DocumentStatus.FAILED, DocumentStatus.RENDERING)).thenReturn(1);

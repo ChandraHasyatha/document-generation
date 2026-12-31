@@ -47,14 +47,16 @@ public class DocumentGenerationWorker {
         }
         Long documentId = documentIdFrom(message.metadata());
 
-        int claimed = documentRepository.claimForRendering(
-                documentId, DocumentStatus.QUEUED, DocumentStatus.FAILED, DocumentStatus.RENDERING);
-        if (claimed == 0) {
-            handleUnclaimedDocument(documentId);
-            return;
-        }
-
+        boolean claimed = false;
         try {
+            int claimCount = documentRepository.claimForRendering(
+                    documentId, DocumentStatus.QUEUED, DocumentStatus.FAILED, DocumentStatus.RENDERING);
+            if (claimCount == 0) {
+                handleUnclaimedDocument(documentId);
+                return;
+            }
+            claimed = true;
+
             Document document = documentRepository.findWithTemplateById(documentId)
                     .orElseThrow(() -> new IllegalArgumentException("Document " + documentId + " was not found"));
             DocTemplate template = document.getTemplate();
@@ -93,7 +95,11 @@ public class DocumentGenerationWorker {
                 throw new IllegalStateException("Document " + documentId + " left RENDERING before completion");
             }
         } catch (RuntimeException processingFailure) {
-            markFailed(documentId, processingFailure);
+            if (claimed) {
+                markFailed(documentId, processingFailure);
+            } else {
+                markClaimFailed(documentId, processingFailure);
+            }
             throw processingFailure;
         }
     }
@@ -122,13 +128,25 @@ public class DocumentGenerationWorker {
     }
 
     private void markFailed(Long documentId, RuntimeException processingFailure) {
+        updateFailureStatus(documentId, processingFailure, true);
+    }
+
+    private void markClaimFailed(Long documentId, RuntimeException processingFailure) {
+        updateFailureStatus(documentId, processingFailure, false);
+    }
+
+    private void updateFailureStatus(
+            Long documentId, RuntimeException processingFailure, boolean wasClaimed) {
         String error = processingFailure.getMessage();
         if (error == null || error.isBlank()) {
             error = processingFailure.getClass().getSimpleName();
         }
         try {
-            int updated = documentRepository.markFailed(
-                    documentId, error, LocalDateTime.now(), DocumentStatus.RENDERING, DocumentStatus.FAILED);
+            int updated = wasClaimed
+                    ? documentRepository.markFailed(
+                            documentId, error, LocalDateTime.now(), DocumentStatus.RENDERING, DocumentStatus.FAILED)
+                    : documentRepository.markClaimFailed(
+                            documentId, error, LocalDateTime.now(), DocumentStatus.QUEUED, DocumentStatus.FAILED);
             if (updated != 1) {
                 processingFailure.addSuppressed(
                         new IllegalStateException("Could not update document " + documentId + " to FAILED"));

@@ -206,3 +206,39 @@ Record genuine examples as they occur. One compile-detected API mistake and its 
 - **Design decisions:** Kept the H2 benchmark unchanged. The MySQL test is enabled only by `-Ddocument.performance.mysql=true`; its datasource cannot select the main `document_generation` database. It uses read-only SQL (`SELECT`, `SHOW INDEX`, and `EXPLAIN`) and GET requests only, and checks the dataset count remains unchanged after timing. Credentials were loaded from the existing `.env` into the benchmark process without printing or modifying the file. README, DAILY_LOG, and this entry record measured values and the MockMvc/network limitation.
 - **Testing performed and actual results:** The opt-in MySQL test passed against MySQL **8.0.46** and confirmed `document_generation_perf`, exactly **100,000** seeded rows, valid template/version relationships, and EXPLAIN use of `idx_documents_created_at` and `idx_documents_status_template_created_at`. Unfiltered page size 100 measured **159.649 ms average / 221.484 ms p95**. READY + template + date filtered page size 100 measured **119.746 ms average / 318.543 ms p95**. Both scenarios used 5 warm-ups and 30 measured requests. Java 27 `clean verify`: **171 tests, 168 passed, 0 failures, 0 errors, 3 skipped; BUILD SUCCESS**. The skipped cases are the MySQL opt-in benchmark, existing H2 performance test, and live SeaweedFS integration test. Frontend tests: **20 passed**; production build passed with a non-blocking large-chunk advisory.
 - **Remaining limitation:** The benchmark measures the first result page through MockMvc in-process; it does not include external HTTP network latency, concurrency, or deep-page behavior. No production latency claim is made. No commit or push was performed.
+
+## Entry 23 — Java 27 runtime image correction
+
+- **Task:** Fix the backend container startup failure in the root Dockerfile.
+- **What went wrong:** The AI-authored runtime stage used `eclipse-temurin:27-jre`. The user inspected the image and found its `/opt/java/openjdk/lib/server/libjvm.so` was 0 bytes, while the matching JDK image contained a valid 28 MB library.
+- **How it was identified:** The user compared the runtime library in the JRE and JDK images and reported the corrupted JRE file.
+- **Correction made:** Changed only the runtime stage base image from `eclipse-temurin:27-jre` to `eclipse-temurin:27-jdk`; other Dockerfile instructions were preserved.
+- **Verification:** The user verified the JDK image's valid library. The project was later reported running in Docker with document generation and PDF download working. A fresh Docker rebuild was not run in this shell because Docker API access was denied.
+- **What I learned:** Validate the actual JVM contents of a newly released runtime image when the VM fails during startup; matching JDK and JRE tags do not guarantee the packaged runtime is sound.
+
+## Entry 24 — Maven selected the wrong Java version
+
+- **Task:** Run the backend tests for the Java 27 project.
+- **What went wrong:** The AI invoked Maven without selecting the installed Java 27 JDK, so Maven used Java 24. Test compilation failed with `release version 27 not supported`.
+- **How it was identified:** `mvnw -v` reported Java 24.0.2, and the compiler emitted the unsupported release error. The installed JDK 27 was found under `C:\Program Files\Java\jdk-27.0.1.1`.
+- **Correction made:** Set `JAVA_HOME` and the process `PATH` to that JDK for the Maven invocation. No project Java version or compiler configuration was changed.
+- **Verification:** Reran `DocumentGenerationWorkerTest` and `DocumentRepositoryTest` with Java 27.0.1.1: **22 passed, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS**.
+- **What I learned:** Verify `mvnw -v` before interpreting a Java release compilation error; the shell's default JDK may differ from the project target and from other installed JDKs.
+
+## Entry 25 — Frontend host port mismatch
+
+- **Task:** Align the Docker Compose frontend port with the running local setup.
+- **What went wrong:** The AI-maintained Compose file hardcoded host port 3003 while `.env.example` and README instructions still specified 3001. The environment variable therefore could not configure the mapping, and the documented URL disagreed with the user-verified running URL.
+- **How it was identified:** The user reported the frontend was running at `localhost:3003` and asked to reconcile Compose, `.env.example`, and README.
+- **Correction made:** Changed the Compose mapping to use `${FRONTEND_HOST_PORT:-3003}:80`, set the example value to `FRONTEND_HOST_PORT=3003`, and updated both README references to the 3003 default.
+- **Verification:** `docker compose --env-file .env.example config --quiet` passed, and the user-confirmed working default remains port 3003. No containers were started or stopped during the correction.
+- **What I learned:** Keep the Compose mapping, example environment value, and documented access URL synchronized; configurable ports should be referenced by the service mapping itself.
+
+## Entry 26 — RabbitMQ worker claim failure handling
+
+- **Task:** Investigate and correct a failure path that could leave a document in `QUEUED` when worker processing failed around the database claim.
+- **What went wrong:** The AI-authored worker called `claimForRendering()` and checked an unclaimed row before entering its processing `try/catch`. An exception on that path propagated to RabbitMQ without attempting to record `FAILED`, `lastError`, or `finishedAt`.
+- **How it was identified:** Source tracing of `DocumentGenerationWorker.process()` against the queued document evidence showed the claim path was outside the failure handler. The available queue/log evidence did not prove this was the specific runtime cause for Document #1.
+- **Correction made:** Moved claim and unclaimed-state handling under failure handling. Added `DocumentRepository.markClaimFailed`, conditional on `QUEUED` or `FAILED`; it cannot overwrite a row already in `RENDERING`. Preserved existing retry propagation and duplicate-delivery no-op behavior for `READY` and `RENDERING`.
+- **Verification:** H2 repository tests verify the queued-to-failed transition and that a `RENDERING` row is unchanged. Worker tests verify claim exceptions, propagation, and preservation of status-update failures as suppressed exceptions. Targeted Java 27.0.1.1 run: **22 tests passed, 0 failures, 0 errors, 0 skipped; BUILD SUCCESS**.
+- **What I learned:** Failure handling must cover claim/state-check operations as well as rendering and storage, while conditional state transitions must avoid marking another worker's active claim as failed.

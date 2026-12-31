@@ -93,4 +93,21 @@ public interface DocumentRepository extends JpaRepository<Document, Long> {
             @Param("finishedAt") LocalDateTime finishedAt,
             @Param("rendering") DocumentStatus rendering,
             @Param("failed") DocumentStatus failed);
+
+    /** Records a failure before rendering was claimed, without overwriting an active worker's state. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Transactional
+    @Query("""
+            update Document document
+               set document.status = :failed,
+                   document.lastError = :lastError,
+                   document.finishedAt = :finishedAt
+             where document.id = :id and document.status in (:queued, :failed)
+            """)
+    int markClaimFailed(
+            @Param("id") Long id,
+            @Param("lastError") String lastError,
+            @Param("finishedAt") LocalDateTime finishedAt,
+            @Param("queued") DocumentStatus queued,
+            @Param("failed") DocumentStatus failed);
 }

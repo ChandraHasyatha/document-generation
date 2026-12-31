@@ -60,6 +60,43 @@ class DocumentRepositoryTest {
     }
 
     @Test
+    void markClaimFailedUpdatesQueuedDocumentWithFailureDetails() {
+        DocTemplate template = docTemplateRepository.saveAndFlush(
+                new DocTemplate("Claim failure test", TemplateType.INVOICE, "<p/>", "", "{}"));
+        Document document = documentRepository.saveAndFlush(new Document(template, Map.of("number", "INV-1")));
+        LocalDateTime finishedAt = LocalDateTime.of(2026, 12, 30, 12, 0);
+
+        int updated = documentRepository.markClaimFailed(
+                document.getId(), "claim failed", finishedAt, DocumentStatus.QUEUED, DocumentStatus.FAILED);
+        entityManager.clear();
+
+        Document persisted = documentRepository.findById(document.getId()).orElseThrow();
+        assertThat(updated).isEqualTo(1);
+        assertThat(persisted.getStatus()).isEqualTo(DocumentStatus.FAILED);
+        assertThat(persisted.getLastError()).isEqualTo("claim failed");
+        assertThat(persisted.getFinishedAt()).isEqualTo(finishedAt);
+    }
+
+    @Test
+    void markClaimFailedDoesNotOverwriteRenderingDocument() {
+        DocTemplate template = docTemplateRepository.saveAndFlush(
+                new DocTemplate("Active claim test", TemplateType.INVOICE, "<p/>", "", "{}"));
+        Document document = new Document(template, Map.of("number", "INV-2"));
+        document.setStatus(DocumentStatus.RENDERING);
+        document = documentRepository.saveAndFlush(document);
+
+        int updated = documentRepository.markClaimFailed(
+                document.getId(), "claim failed", LocalDateTime.now(), DocumentStatus.QUEUED, DocumentStatus.FAILED);
+        entityManager.clear();
+
+        Document persisted = documentRepository.findById(document.getId()).orElseThrow();
+        assertThat(updated).isZero();
+        assertThat(persisted.getStatus()).isEqualTo(DocumentStatus.RENDERING);
+        assertThat(persisted.getLastError()).isNull();
+        assertThat(persisted.getFinishedAt()).isNull();
+    }
+
+    @Test
     void findsHistoryWithOptionalFiltersPaginationAndNewestFirstOrdering() {
         DocTemplate firstTemplate = docTemplateRepository.saveAndFlush(
                 new DocTemplate("History one", TemplateType.INVOICE, "<p/>", "", "{}"));

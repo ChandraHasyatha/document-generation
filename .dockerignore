@@ -1,0 +1,11 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+target
+frontend/node_modules
+frontend/dist
+*.log
+context-error.txt
+storage
