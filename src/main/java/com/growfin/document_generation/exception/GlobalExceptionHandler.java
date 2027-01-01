@@ -54,6 +54,21 @@ public class GlobalExceptionHandler {
         return response(HttpStatus.CONFLICT, exception.getMessage(), Map.of());
     }
 
+    @ExceptionHandler(DuplicateUsernameException.class)
+    public ResponseEntity<ApiError> handleDuplicateUsername(DuplicateUsernameException exception) {
+        return response(HttpStatus.CONFLICT, exception.getMessage(), Map.of());
+    }
+
+    @ExceptionHandler(UserDeletionNotAllowedException.class)
+    public ResponseEntity<ApiError> handleUserDeletionNotAllowed(UserDeletionNotAllowedException exception) {
+        return response(HttpStatus.CONFLICT, exception.getMessage(), Map.of());
+    }
+
+    @ExceptionHandler(UserNotFoundException.class)
+    public ResponseEntity<ApiError> handleUserNotFound(UserNotFoundException exception) {
+        return response(HttpStatus.NOT_FOUND, exception.getMessage(), Map.of());
+    }
+
     @ExceptionHandler(InvalidTemplateDataException.class)
     public ResponseEntity<ApiError> handleInvalidTemplateData(InvalidTemplateDataException exception) {
         return response(HttpStatus.BAD_REQUEST, exception.getMessage(), Map.of());

@@ -1,6 +1,7 @@
 package com.growfin.document_generation.config;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
@@ -14,8 +15,6 @@ import org.springframework.security.config.annotation.authentication.configurati
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.core.userdetails.User;
-import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
@@ -24,7 +23,6 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
-import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
@@ -34,17 +32,21 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @EnableConfigurationProperties(JwtSecurityProperties.class)
 public class SecurityConfig {
 
+    private static final String LOCAL_DEVELOPMENT_FRONTEND_ORIGIN = "http://localhost:5173";
+
     @Bean
     SecurityFilterChain securityFilterChain(
             HttpSecurity http,
             JsonAuthenticationEntryPoint authenticationEntryPoint,
-            JsonAccessDeniedHandler accessDeniedHandler) throws Exception {
+            JsonAccessDeniedHandler accessDeniedHandler,
+            PersistentUserJwtAuthenticationConverter userJwtAuthenticationConverter) throws Exception {
         http
                 .csrf(csrf -> csrf.disable())
                 .cors(Customizer.withDefaults())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers("/actuator/health", "/api/auth/login").permitAll()
+                        .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .httpBasic(basic -> basic.disable())
                 .formLogin(form -> form.disable())
@@ -52,7 +54,7 @@ public class SecurityConfig {
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler))
                 .oauth2ResourceServer(resourceServer -> resourceServer
-                        .jwt(jwt -> {})
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(userJwtAuthenticationConverter))
                         .authenticationEntryPoint(authenticationEntryPoint)
                         .accessDeniedHandler(accessDeniedHandler));
         return http.build();
@@ -60,12 +62,17 @@ public class SecurityConfig {
 
     @Bean
     CorsConfigurationSource corsConfigurationSource(
-            @Value("${app.cors.allowed-origin:}") String configuredFrontendOrigin) {
+            @Value("${app.cors.allowed-origin:}") String configuredFrontendOrigin,
+            @Value("${app.cors.local-development-enabled:false}") boolean localDevelopmentEnabled) {
         CorsConfiguration cors = new CorsConfiguration();
         String frontendOrigin = normalizeFrontendOrigin(configuredFrontendOrigin);
-        if (frontendOrigin != null) {
-            cors.setAllowedOrigins(List.of(frontendOrigin));
+        List<String> allowedOrigins = frontendOrigin == null
+                ? new ArrayList<>()
+                : new ArrayList<>(List.of(frontendOrigin));
+        if (localDevelopmentEnabled && !allowedOrigins.contains(LOCAL_DEVELOPMENT_FRONTEND_ORIGIN)) {
+            allowedOrigins.add(LOCAL_DEVELOPMENT_FRONTEND_ORIGIN);
         }
+        cors.setAllowedOrigins(allowedOrigins);
         cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         cors.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept"));
         cors.setExposedHeaders(List.of("Content-Disposition"));
@@ -129,14 +136,6 @@ public class SecurityConfig {
     @Bean
     PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
-    }
-
-    @Bean
-    UserDetailsService userDetailsService(JwtSecurityProperties properties, PasswordEncoder passwordEncoder) {
-        return new InMemoryUserDetailsManager(User.withUsername(properties.username())
-                .password(passwordEncoder.encode(properties.password()))
-                .roles("USER")
-                .build());
     }
 
     @Bean

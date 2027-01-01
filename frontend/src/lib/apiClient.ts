@@ -8,6 +8,7 @@ export interface LoginResponse {
   accessToken: string;
   tokenType: 'Bearer';
   expiresInSeconds: number;
+  role: 'ADMIN' | 'VIEWER';
 }
 
 export function getAccessToken(): string | null {

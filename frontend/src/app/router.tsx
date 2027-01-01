@@ -6,6 +6,7 @@ import { DocumentHistoryPage } from '../pages/DocumentHistoryPage';
 import { GenerateDocumentPage } from '../pages/GenerateDocumentPage';
 import { TemplatesPage } from '../pages/TemplatesPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
+import { UsersPage } from '../pages/UsersPage';
 
 export const router = createBrowserRouter([
   {
@@ -16,6 +17,7 @@ export const router = createBrowserRouter([
       { path: '/generate', element: <GenerateDocumentPage /> },
       { path: '/documents', element: <DocumentHistoryPage /> },
       { path: '/documents/:id', element: <DocumentDetailsPage /> },
+      { path: '/users', element: <UsersPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],
   },

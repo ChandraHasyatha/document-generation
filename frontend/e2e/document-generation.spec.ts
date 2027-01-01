@@ -14,7 +14,7 @@ async function signIn(page: Page): Promise<string> {
   await page.getByLabel('Password').fill(password);
   const loginResponse = page.waitForResponse((response) =>
     response.url().endsWith('/api/auth/login') && response.request().method() === 'POST');
-  await page.getByRole('button', { name: 'Sign in to Document Studio' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   const response = await loginResponse;
   expect(response.ok(), 'UI login should succeed').toBeTruthy();
   const body = await response.json() as { accessToken: string };

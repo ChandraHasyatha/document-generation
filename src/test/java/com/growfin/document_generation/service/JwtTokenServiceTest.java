@@ -6,6 +6,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.growfin.document_generation.config.JwtSecurityProperties;
+import com.growfin.document_generation.entity.UserRole;
 import java.time.Duration;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
@@ -37,7 +38,7 @@ class JwtTokenServiceTest {
                         .build());
         JwtTokenService service = new JwtTokenService(jwtEncoder, properties);
 
-        JwtTokenService.IssuedToken issued = service.issueFor("test-user");
+        JwtTokenService.IssuedToken issued = service.issueFor("test-user", UserRole.ADMIN);
 
         assertEquals("signed.jwt.value", issued.value());
         assertEquals(900, issued.expiresInSeconds());
@@ -47,6 +48,8 @@ class JwtTokenServiceTest {
         assertEquals("document-generation", claims.getClaim("iss"));
         assertEquals("test-user", claims.getSubject());
         assertEquals("documents", claims.getClaim("scope"));
+        assertEquals("ADMIN", claims.getClaim("role"));
+        assertEquals(UserRole.ADMIN, issued.role());
         assertEquals(ttl, Duration.between(claims.getIssuedAt(), claims.getExpiresAt()));
     }
 }
