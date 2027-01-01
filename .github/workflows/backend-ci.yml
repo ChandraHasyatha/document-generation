@@ -32,14 +32,21 @@ jobs:
       - name: Run PIT mutation testing
         run: ./mvnw --batch-mode --no-transfer-progress -Dpit=true org.pitest:pitest-maven:mutationCoverage
 
+      - name: Stage verified SonarCloud analysis inputs
+        run: |
+          test -d target/classes
+          test -d target/test-classes
+          test -s target/site/jacoco/jacoco.xml
+          mkdir -p sonar-inputs/site/jacoco
+          cp -a target/classes sonar-inputs/classes
+          cp -a target/test-classes sonar-inputs/test-classes
+          cp target/site/jacoco/jacoco.xml sonar-inputs/site/jacoco/jacoco.xml
+
       - name: Upload compiled backend and JaCoCo XML for SonarCloud
         uses: actions/upload-artifact@v6
         with:
           name: backend-sonar-inputs
-          path: |
-            target/classes/
-            target/test-classes/
-            target/site/jacoco/jacoco.xml
+          path: sonar-inputs/
           if-no-files-found: error
           retention-days: 1
 

@@ -60,7 +60,11 @@ jobs:
           path: target/
 
       - name: Confirm backend analysis inputs exist
-        run: test -d target/classes && test -d target/test-classes && test -s target/site/jacoco/jacoco.xml
+        run: |
+          test -d target/classes
+          test -d target/test-classes
+          test -s target/site/jacoco/jacoco.xml
+          grep -q '<counter type="LINE"' target/site/jacoco/jacoco.xml
 
       - name: Make Maven Wrapper executable
         run: chmod +x ./mvnw
@@ -81,7 +85,7 @@ jobs:
           -Dsonar.tests=src/test/java,frontend/src
           -Dsonar.test.inclusions=src/test/java/**/*.java,frontend/src/**/*.test.ts,frontend/src/**/*.test.tsx,frontend/src/**/*.spec.ts,frontend/src/**/*.spec.tsx
           -Dsonar.exclusions=frontend/src/**/*.test.ts,frontend/src/**/*.test.tsx,frontend/src/**/*.spec.ts,frontend/src/**/*.spec.tsx
-          -Dsonar.java.binaries=target/classes
-          -Dsonar.java.test.binaries=target/test-classes
-          -Dsonar.coverage.jacoco.xmlReportPaths=target/site/jacoco/jacoco.xml
+          -Dsonar.java.binaries="$GITHUB_WORKSPACE/target/classes"
+          -Dsonar.java.test.binaries="$GITHUB_WORKSPACE/target/test-classes"
+          -Dsonar.coverage.jacoco.xmlReportPaths="$GITHUB_WORKSPACE/target/site/jacoco/jacoco.xml"
           -Dsonar.qualitygate.wait=true
