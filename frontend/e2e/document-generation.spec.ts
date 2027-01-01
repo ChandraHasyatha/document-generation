@@ -29,8 +29,9 @@ async function createTemplateInUi(page: Page, name: string): Promise<void> {
   await page.getByLabel('HTML template').fill('<html><head><title>Test document</title></head><body><h1>{{number}}</h1><p>{{customer}}</p></body></html>');
   await page.getByLabel('CSS', { exact: true }).fill('body { font-family: sans-serif; }');
   await page.getByLabel('Sample data (JSON object)').fill('{"number":"SAMPLE-1","customer":"Sample customer"}');
-  await page.getByRole('button', { name: 'Create template' }).click();
-  await expect(page.getByRole('dialog')).toBeHidden();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Create template' }).click();
+  await expect(dialog).toBeHidden();
   await expect(page.getByText(name, { exact: true })).toBeVisible();
 }
 
@@ -165,7 +166,7 @@ test('history pagination exposes the next page for more than ten filtered docume
   const token = await signIn(page);
   const api = await createTemplateAndDocumentsWithApi(token, templateName, 11);
   try {
-    await page.getByRole('link', { name: 'Document history' }).click();
+    await page.getByRole('link', { name: 'Document history', exact: true }).click();
     await page.getByRole('combobox', { name: 'Template' }).click();
     await page.getByRole('option', { name: templateName, exact: true }).click();
     await expect(page.locator('tbody tr')).toHaveCount(10);
