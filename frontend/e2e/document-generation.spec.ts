@@ -18,7 +18,7 @@ async function signIn(page: Page): Promise<string> {
   const response = await loginResponse;
   expect(response.ok(), 'UI login should succeed').toBeTruthy();
   const body = await response.json() as { accessToken: string };
-  await expect(page.getByRole('heading', { name: 'Dashboard' })).toBeVisible();
+  await expect(page.locator('h1', { hasText: 'Dashboard' })).toBeVisible();
   return body.accessToken;
 }
 

@@ -79,7 +79,6 @@ export function AppLayout() {
       const result = await authApi.login(username, password);
       setAccessToken(result.accessToken, result.expiresInSeconds);
       setRole(result.role);
-      setUsername(username);
       setPassword('');
       setConnected(true);
       setMobileNavOpened(false);
