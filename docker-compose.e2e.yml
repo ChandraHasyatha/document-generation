@@ -73,7 +73,7 @@ services:
       APP_AUTH_PASSWORD: e2e-password-change-me
       APP_JWT_SECRET_BASE64: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
       APP_JWT_ACCESS_TOKEN_TTL: PT30M
-      APP_CORS_ALLOWED_ORIGIN: ""
+      APP_CORS_ALLOWED_ORIGIN: http://127.0.0.1:${E2E_FRONTEND_HOST_PORT:-3004}
     depends_on:
       mysql: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
