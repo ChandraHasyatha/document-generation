@@ -1,21 +1,108 @@
 :root {
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  color: #20283a;
-  background: #f5f7fb;
+  color: #17263b;
+  background: #f4f7fb;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-body { margin: 0; min-width: 320px; min-height: 100vh; background: #f5f7fb; }
+body { margin: 0; min-width: 320px; min-height: 100vh; background: #f4f7fb; }
+button, input, textarea { font: inherit; }
 .page-wrap { width: min(1240px, 100%); margin: 0 auto; }
-.brand-mark { width: 34px; height: 34px; display: grid; place-items: center; color: white; background: #3156d3; border-radius: 10px; font-weight: 800; }
-.sidebar-note { background: #f5f7fb; }
-.metric-card { min-height: 104px; }
+
+.brand-mark {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  color: white;
+  background: linear-gradient(145deg, #5be1d3 0%, #38b9d0 48%, #4e7ce7 100%);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 13px;
+  box-shadow: 0 6px 18px rgba(46, 174, 192, 0.25);
+  font-size: 1.12rem;
+  font-weight: 800;
+  letter-spacing: -0.06em;
+}
+
+.login-screen {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 15% 20%, rgba(76, 129, 229, 0.13), transparent 32%),
+    radial-gradient(circle at 88% 83%, rgba(58, 203, 193, 0.12), transparent 34%),
+    #f4f7fb;
+}
+
+.login-card {
+  width: min(420px, 100%);
+  border: 1px solid #e3eaf2;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 24px 70px rgba(28, 47, 77, 0.13);
+}
+
+.login-brand { min-height: 46px; }
+.login-brand-mark { width: 46px; height: 46px; border-radius: 15px; font-size: 1.3rem; }
+.login-brand .mantine-Title-root { color: #15243a; font-size: 1.5rem; letter-spacing: -0.04em; }
+
+.studio-header { background: rgba(255, 255, 255, 0.96); border-bottom: 1px solid #e6ebf2; }
+.studio-sidebar {
+  color: #e8f0fa;
+  background: linear-gradient(155deg, #122039 0%, #172b48 54%, #1a3552 100%);
+  border-right: 0;
+}
+.sidebar-brand { min-height: 44px; }
+.sidebar-brand .mantine-Title-root { color: #f7fbff; font-size: 1rem; letter-spacing: -0.025em; }
+.studio-nav-link {
+  min-height: 46px;
+  padding: 0 13px;
+  color: #b9c8da;
+  border-radius: 12px;
+  transition: background-color 140ms ease, color 140ms ease, transform 140ms ease;
+}
+.studio-nav-link:hover { color: #fff; background: rgba(255, 255, 255, 0.08); transform: translateX(2px); }
+.studio-nav-link[data-active] {
+  color: #fff;
+  background: linear-gradient(100deg, rgba(61, 194, 201, 0.24), rgba(84, 123, 225, 0.22));
+  box-shadow: inset 2px 0 #55d8d0;
+}
+.studio-nav-link .mantine-NavLink-section { color: #72d8dc; }
+.studio-nav-link .mantine-NavLink-label { font-size: 0.91rem; font-weight: 570; }
+
+.sidebar-account {
+  display: grid;
+  gap: 10px;
+  padding: 14px 4px 2px;
+  border-top: 1px solid rgba(226, 238, 255, 0.13);
+}
+.sidebar-account-user { padding: 0 7px; min-width: 0; }
+.sidebar-account-identity { min-width: 0; align-items: flex-start; }
+.sidebar-account-name { overflow: hidden; color: #f1f6fc; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-role-badge { line-height: 1.15; }
+.sidebar-role-badge-admin { --badge-bg: rgba(37, 190, 202, 0.18); --badge-color: #70e0e5; }
+.sidebar-role-badge-viewer { --badge-bg: rgba(132, 151, 255, 0.18); --badge-color: #b7c3ff; }
+.sign-out-button { justify-content: flex-start; min-height: 40px; padding-left: 12px; color: #bbc9d9; border-radius: 10px; }
+.sign-out-button:hover { color: #fff; background: rgba(255, 255, 255, 0.08); }
+
+.header-brand-mark { display: none; }
+.header-page-title { color: #182940; font-size: 1rem; }
+.header-product-name { color: #60738c; font-size: 0.86rem; letter-spacing: 0.015em; }
+.studio-main { min-height: calc(100vh - 68px); background: #f4f7fb; }
+.metric-card { min-height: 104px; border: 1px solid #e8edf3; box-shadow: 0 8px 26px rgba(25, 46, 75, 0.035); }
 .pdf-preview { width: 100%; height: min(65vh, 700px); border: 1px solid #e2e5ec; border-radius: 8px; background: #f0f0f0; }
 .template-code-editor textarea, .template-preview-grid textarea { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.875rem; }
 .draft-pdf-preview { min-height: 420px; }
 
 @media (max-width: 48em) {
   .page-wrap { padding-bottom: 32px; }
+  .header-brand-mark { display: block; }
+  .header-brand-mark .brand-mark { width: 32px; height: 32px; border-radius: 10px; font-size: 0.95rem; }
+  .header-product-name { display: none; }
+  .header-page-title { font-size: 0.95rem; }
   .draft-pdf-preview { min-height: 320px; }
 }

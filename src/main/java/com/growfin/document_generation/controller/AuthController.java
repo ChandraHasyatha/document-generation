@@ -2,6 +2,7 @@ package com.growfin.document_generation.controller;
 
 import com.growfin.document_generation.dto.LoginRequest;
 import com.growfin.document_generation.dto.LoginResponse;
+import com.growfin.document_generation.entity.UserRole;
 import com.growfin.document_generation.exception.ApiError;
 import com.growfin.document_generation.service.JwtTokenService;
 import jakarta.validation.Valid;
@@ -11,6 +12,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -31,8 +33,9 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<?> login(@Valid @RequestBody LoginRequest request) {
+        Authentication authentication;
         try {
-            authenticationManager.authenticate(
+            authentication = authenticationManager.authenticate(
                     new UsernamePasswordAuthenticationToken(request.username(), request.password()));
         } catch (AuthenticationException exception) {
             ApiError error = new ApiError(
@@ -41,7 +44,14 @@ public class AuthController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(error);
         }
 
-        JwtTokenService.IssuedToken issuedToken = tokenService.issueFor(request.username());
-        return ResponseEntity.ok(new LoginResponse(issuedToken.value(), "Bearer", issuedToken.expiresInSeconds()));
+        UserRole role = authentication.getAuthorities().stream()
+                .map(authority -> authority.getAuthority())
+                .filter(authority -> authority.startsWith("ROLE_"))
+                .map(authority -> UserRole.valueOf(authority.substring("ROLE_".length())))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("Authenticated account has no application role"));
+        JwtTokenService.IssuedToken issuedToken = tokenService.issueFor(authentication.getName(), role);
+        return ResponseEntity.ok(new LoginResponse(
+                issuedToken.value(), "Bearer", issuedToken.expiresInSeconds(), role.name()));
     }
 }

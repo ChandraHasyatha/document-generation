@@ -1,6 +1,7 @@
 package com.growfin.document_generation.service;
 
 import com.growfin.document_generation.config.JwtSecurityProperties;
+import com.growfin.document_generation.entity.UserRole;
 import java.time.Instant;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -20,7 +21,7 @@ public class JwtTokenService {
         this.properties = properties;
     }
 
-    public IssuedToken issueFor(String username) {
+    public IssuedToken issueFor(String username, UserRole role) {
         Instant issuedAt = Instant.now();
         Instant expiresAt = issuedAt.plus(properties.accessTokenTtl());
         JwtClaimsSet claims = JwtClaimsSet.builder()
@@ -29,12 +30,13 @@ public class JwtTokenService {
                 .issuedAt(issuedAt)
                 .expiresAt(expiresAt)
                 .claim("scope", "documents")
+                .claim("role", role.name())
                 .build();
         String token = jwtEncoder.encode(JwtEncoderParameters.from(
                 JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();
-        return new IssuedToken(token, properties.accessTokenTtl().toSeconds());
+        return new IssuedToken(token, properties.accessTokenTtl().toSeconds(), role);
     }
 
-    public record IssuedToken(String value, long expiresInSeconds) {
+    public record IssuedToken(String value, long expiresInSeconds, UserRole role) {
     }
 }
