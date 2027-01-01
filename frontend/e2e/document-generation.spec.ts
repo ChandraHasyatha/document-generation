@@ -99,8 +99,8 @@ test('signs in, creates a template, generates a PDF, and verifies READY in histo
   await expect(page.getByRole('heading', { name: `Document #${documentId}` })).toBeVisible();
   await expect(page.getByText('READY', { exact: true }).first()).toBeVisible({ timeout: 75_000 });
   await page.getByRole('link', { name: /Back to history/ }).click();
-  await expect(page.getByText(`#${documentId}`, { exact: true })).toBeVisible();
-  await expect(page.getByText(templateName, { exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: `#${documentId}`, exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: templateName, exact: true })).toBeVisible();
 });
 
 test('filters history by template, READY status and inclusive date range, then clears filters', async ({ page }) => {
@@ -136,9 +136,9 @@ test('filters history by template, READY status and inclusive date range, then c
 
   await page.getByRole('textbox', { name: 'Status', exact: true }).click();
   await page.getByRole('option', { name: 'READY', exact: true }).click();
-  await expect(page.getByText(`#${documentId}`, { exact: true })).toBeVisible();
-  await expect(page.getByText(templateName, { exact: true })).toBeVisible();
-  await expect(page.getByText(`#${unrelatedDocumentId}`, { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('cell', { name: `#${documentId}`, exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: templateName, exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: `#${unrelatedDocumentId}`, exact: true })).toHaveCount(0);
   await expect(page.locator('tbody tr')).toHaveCount(1);
 
   const outOfRangeDate = previousCalendarDate(createdDate);
@@ -147,14 +147,14 @@ test('filters history by template, READY status and inclusive date range, then c
   await expect(page.getByText('No documents found')).toBeVisible();
   await page.getByLabel('From Date').fill(createdDate);
   await page.getByLabel('To Date').fill(createdDate);
-  await expect(page.getByText(`#${documentId}`, { exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: `#${documentId}`, exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Clear filters' }).click();
   await expect(page.getByLabel('From Date')).toHaveValue('');
   await expect(page.getByLabel('To Date')).toHaveValue('');
-  await expect(page.getByText(`#${documentId}`, { exact: true })).toBeVisible();
-  await expect(page.getByText(`#${unrelatedDocumentId}`, { exact: true })).toBeVisible();
-  await expect(page.getByText(unrelatedTemplateName, { exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: `#${documentId}`, exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: `#${unrelatedDocumentId}`, exact: true })).toBeVisible();
+  await expect(page.getByRole('cell', { name: unrelatedTemplateName, exact: true })).toBeVisible();
   } finally {
     await api.dispose();
   }
@@ -171,8 +171,12 @@ test('history pagination exposes the next page for more than ten filtered docume
     await page.getByRole('option', { name: templateName, exact: true }).click();
     await expect(page.locator('tbody tr')).toHaveCount(10);
     await expect(page.getByText('11 documents', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: /Page 2/i }).click();
+    const firstPageIds = await page.locator('tbody tr td:first-child').allTextContents();
+    await page.getByRole('button', { name: '2', exact: true }).click();
     await expect(page.locator('tbody tr')).toHaveCount(1);
+    const remainingDocumentId = await page.locator('tbody tr td:first-child').textContent();
+    expect(remainingDocumentId).not.toBeNull();
+    expect(firstPageIds).not.toContain(remainingDocumentId);
   } finally {
     await api.dispose();
   }
