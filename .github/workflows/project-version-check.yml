@@ -1,0 +1,20 @@
+name: Project version check (reusable)
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    name: Validate project version declarations
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Validate independent version schemes and runtime declarations
+        run: python scripts/ci/check_project_versions.py

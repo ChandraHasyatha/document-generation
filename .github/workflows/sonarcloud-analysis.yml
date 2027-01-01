@@ -1,0 +1,106 @@
+name: SonarCloud analysis (reusable)
+
+on:
+  workflow_call:
+    secrets:
+      SONAR_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  sonarcloud:
+    name: SonarCloud analysis and quality gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Ensure main reference is available for branch comparison
+        run: git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+
+      - name: Require SonarCloud project configuration
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+        run: |
+          missing=()
+          [[ -n "$SONAR_TOKEN" ]] || missing+=("secret SONAR_TOKEN")
+          [[ -n "$SONAR_ORGANIZATION" ]] || missing+=("repository variable SONAR_ORGANIZATION")
+          [[ -n "$SONAR_PROJECT_KEY" ]] || missing+=("repository variable SONAR_PROJECT_KEY")
+          if (( ${#missing[@]} > 0 )); then
+            printf '::error::SonarCloud was not run. Configure %s and create/import the project in SonarCloud.\n' "${missing[*]}"
+            echo "SonarCloud analysis did not run because its external project settings are incomplete: ${missing[*]}. No successful analysis or quality gate is being reported." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Set up Java 27
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '27'
+          cache: maven
+
+      - name: Set up Node.js 22 for TypeScript analysis
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies for TypeScript project analysis
+        working-directory: frontend
+        run: npm ci
+
+      - name: Download compiled classes and JaCoCo XML from the backend job
+        uses: actions/download-artifact@v6
+        with:
+          name: backend-sonar-inputs
+          path: target/
+
+      - name: Download frontend LCOV report from the frontend job
+        uses: actions/download-artifact@v6
+        with:
+          name: frontend-sonar-coverage
+          path: frontend/coverage/
+
+      - name: Confirm backend analysis inputs exist
+        run: |
+          test -d target/classes
+          test -d target/test-classes
+          test -s target/site/jacoco/jacoco.xml
+          grep -q '<counter type="LINE"' target/site/jacoco/jacoco.xml
+          test -s frontend/coverage/lcov.info
+          grep -q '^SF:' frontend/coverage/lcov.info
+          grep -q '^DA:' frontend/coverage/lcov.info
+
+      - name: Make Maven Wrapper executable
+        run: chmod +x ./mvnw
+
+      - name: Analyze backend and frontend sources and wait for the quality gate
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          ./mvnw --batch-mode --no-transfer-progress
+          org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar
+          -Dsonar.host.url=https://sonarcloud.io
+          -Dsonar.organization="$SONAR_ORGANIZATION"
+          -Dsonar.projectKey="$SONAR_PROJECT_KEY"
+          -Dsonar.sources=src/main/java,frontend/src
+          -Dsonar.tests=src/test/java,frontend/src
+          -Dsonar.test.inclusions=src/test/java/**/*.java,frontend/src/**/*.test.ts,frontend/src/**/*.test.tsx,frontend/src/**/*.spec.ts,frontend/src/**/*.spec.tsx
+          -Dsonar.exclusions=frontend/src/**/*.test.ts,frontend/src/**/*.test.tsx,frontend/src/**/*.spec.ts,frontend/src/**/*.spec.tsx
+          -Dsonar.java.binaries="$GITHUB_WORKSPACE/target/classes"
+          -Dsonar.java.test.binaries="$GITHUB_WORKSPACE/target/test-classes"
+          -Dsonar.coverage.jacoco.xmlReportPaths="$GITHUB_WORKSPACE/target/site/jacoco/jacoco.xml"
+          -Dsonar.javascript.lcov.reportPaths="$GITHUB_WORKSPACE/frontend/coverage/lcov.info"
+          -Dsonar.qualitygate.wait=true
