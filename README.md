@@ -291,6 +291,25 @@ npm test
 npm run build
 ```
 
+### Browser end-to-end tests (Playwright)
+
+The Chromium Playwright suite exercises the real login, template, document generation, history filter, filter reset, and pagination flows. It uses a separate `docker-compose.e2e.yml` stack with its own Compose network and named MySQL/SeaweedFS volumes. Its fixed `e2e-*` credentials are test-only placeholders; it does not use credentials from `.env`, production credentials, or change the normal `docker-compose.yml` stack. The E2E stack publishes only its frontend at `http://localhost:3004` by default.
+
+On Windows PowerShell, from the project root:
+
+```powershell
+docker compose -p document-generation-e2e -f docker-compose.e2e.yml up --build --detach --wait
+cd frontend
+npm ci
+npx playwright install chromium
+npm run test:e2e:typecheck
+npm run test:e2e
+```
+
+The suite has `retries: 0` and one worker. It uses Playwright's locator and assertion polling for worker completion and has no fixed sleeps. To meet the capstone repeatability check locally, run `npm run test:e2e` three times in sequence. To stop only this E2E stack while retaining its named data volumes, return to the project root and run `docker compose -p document-generation-e2e -f docker-compose.e2e.yml down --remove-orphans` (do not add `--volumes` if the data should be retained). `PLAYWRIGHT_BASE_URL` can override the default test URL.
+
+GitHub Actions builds this isolated E2E Compose stack on the runner, installs Chromium, type-checks the E2E TypeScript, and runs the suite three times sequentially with retries disabled. Any failed run fails the workflow. Playwright HTML reports and per-run test results are uploaded as the `playwright-e2e-reports` artifact. A hosted run has not been verified by this local change.
+
 Latest final verification on Java 27.0.1.1: `./mvnw.cmd clean verify` completed with **BUILD SUCCESS** (175 tests, 0 failures, 0 errors, 3 skipped). The first attempt hit a JVM native-memory allocation failure during test compilation; bounding Maven heap and compiler concurrency resolved it without code changes. Frontend `npm test` initially hit Vitest worker `ERR_IPC_CHANNEL_CLOSED`; `npm test -- --maxWorkers=1` passed **20 tests across 7 files**. `npm run build` succeeded; Vite emitted a non-blocking large JavaScript chunk advisory. Normal tests do not require a running RabbitMQ or SeaweedFS service; live storage and performance tests are opt-in.
 
 ### Code coverage
@@ -370,7 +389,7 @@ The local workflow is to copy `.env.example` to `.env`, replace its placeholders
 - Retry and dead-letter routing are configured, but an operator-facing dead-letter inspection/replay workflow is not implemented. Live RabbitMQ broker integration is not part of the normal automated suite.
 - When a PDF object is missing from storage, the API returns `404`, but the document can remain `READY`; automatic repair/reconciliation is not implemented.
 - Schema scripts under `src/main/resources/db/manual/` are manual, and Hibernate currently uses `ddl-auto=update`. A managed production migration process remains pending.
-- The automated frontend suite is Vitest-based; there is no browser E2E suite. The latest full backend verification and coverage run is recorded below.
+- Frontend unit/component tests use Vitest; browser E2E tests use Playwright and require Docker to start the isolated stack. The Playwright suite has not yet been run three consecutive times in this environment.
 - The GitHub Actions workflow is configured locally, but a successful hosted GitHub Actions run has not been verified. Render is the planned deployment platform; deployment has not started and is not complete.
 
 ## Deployment plan

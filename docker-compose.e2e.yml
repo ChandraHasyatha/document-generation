@@ -1,0 +1,110 @@
+name: document-generation-e2e
+
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: e2e-mysql-root
+      MYSQL_DATABASE: document_generation_e2e
+      MYSQL_USER: e2e_user
+      MYSQL_PASSWORD: e2e-mysql-password
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    networks: [e2e]
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    environment:
+      RABBITMQ_DEFAULT_USER: e2e_user
+      RABBITMQ_DEFAULT_PASS: e2e-rabbit-password
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    networks: [e2e]
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    command: mini -dir=/data
+    environment:
+      AWS_ACCESS_KEY_ID: e2e-access-key
+      AWS_SECRET_ACCESS_KEY: e2e-secret-key
+    volumes:
+      - seaweedfs_data:/data
+    healthcheck:
+      # The cluster endpoint confirms the mini cluster is started. The S3 root may
+      # return 403 without a signed request; any HTTP response below 500 confirms
+      # the gateway is listening and able to answer requests.
+      test: ["CMD-SHELL", "curl --fail --silent --max-time 3 http://127.0.0.1:9333/cluster/status > /dev/null && status=$$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 3 http://127.0.0.1:8333/) && test \"$$status\" -ge 200 && test \"$$status\" -lt 500"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    networks: [e2e]
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      SPRING_PROFILES_ACTIVE: seaweedfs
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/document_generation_e2e
+      SPRING_DATASOURCE_USERNAME: e2e_user
+      SPRING_DATASOURCE_PASSWORD: e2e-mysql-password
+      SPRING_JPA_SHOW_SQL: "false"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_DEFAULT_USER: e2e_user
+      RABBITMQ_DEFAULT_PASS: e2e-rabbit-password
+      SEAWEEDFS_ENDPOINT: http://seaweedfs:8333
+      SEAWEEDFS_ACCESS_KEY_ID: e2e-access-key
+      SEAWEEDFS_SECRET_ACCESS_KEY: e2e-secret-key
+      SEAWEEDFS_REGION: us-east-1
+      SEAWEEDFS_BUCKET: document-generation-e2e
+      APP_AUTH_USERNAME: e2e-user
+      APP_AUTH_PASSWORD: e2e-password-change-me
+      APP_JWT_SECRET_BASE64: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+      APP_JWT_ACCESS_TOKEN_TTL: PT30M
+      APP_CORS_ALLOWED_ORIGIN: ""
+    depends_on:
+      mysql: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      seaweedfs: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent http://127.0.0.1:8080/actuator/health > /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    networks: [e2e]
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:${E2E_FRONTEND_HOST_PORT:-3004}:80"
+    depends_on:
+      backend: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [e2e]
+
+networks:
+  e2e:
+    driver: bridge
+
+volumes:
+  mysql_data:
+  seaweedfs_data:

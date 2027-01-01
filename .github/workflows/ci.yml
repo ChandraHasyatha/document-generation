@@ -58,6 +58,44 @@ jobs:
       - name: Run PIT mutation testing
         run: ./mvnw -Dpit=true org.pitest:pitest-maven:mutationCoverage
 
+      - name: Install Chromium for Playwright
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Type-check Playwright tests
+        working-directory: frontend
+        run: npm run test:e2e:typecheck
+
+      - name: Start isolated E2E application stack
+        run: docker compose -p document-generation-e2e -f docker-compose.e2e.yml up --build --detach --wait
+
+      - name: Run Playwright E2E suite three consecutive times
+        working-directory: frontend
+        env:
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3004
+          E2E_USERNAME: e2e-user
+          E2E_PASSWORD: e2e-password-change-me
+        run: |
+          for run in 1 2 3; do
+            echo "Playwright run ${run} of 3"
+            PW_OUTPUT_DIR="test-results/run-${run}" PW_HTML_REPORT_DIR="playwright-report/run-${run}" npm run test:e2e || exit $?
+          done
+
+      - name: Upload Playwright reports and test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-e2e-reports
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Stop isolated E2E application stack
+        if: always()
+        run: docker compose -p document-generation-e2e -f docker-compose.e2e.yml down --remove-orphans
+
       - name: Publish Surefire test reports
         if: always()
         uses: actions/upload-artifact@v4
