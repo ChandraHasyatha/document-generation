@@ -298,7 +298,7 @@ The Chromium Playwright suite exercises the real login, template, document gener
 On Windows PowerShell, from the project root:
 
 ```powershell
-docker compose -p document-generation-e2e -f docker-compose.e2e.yml up --build --detach --wait
+docker compose --env-file .env.example -p document-generation-e2e -f docker-compose.e2e.yml up --build --detach --wait
 cd frontend
 npm ci
 npx playwright install chromium
@@ -376,36 +376,49 @@ The certificate preset includes organization, recipient, achievement/course, des
 
 ## Docker and GitHub Actions CI/CD
 
-The root `Dockerfile` builds the Java 27 Spring Boot JAR with Maven Wrapper and runs it as a non-root user. `frontend/Dockerfile` builds the Vite app with Node.js 22 and serves it with Nginx, which provides SPA fallback and proxies `/api/` to the backend. `docker-compose.yml` runs these apps with MySQL 8, RabbitMQ, and SeaweedFS. Health checks and service dependencies gate startup; MySQL, RabbitMQ, and SeaweedFS use named persistent volumes. Frontend default URL is `http://localhost:3003`; backend is `http://localhost:8081`; MySQL is `localhost:3307`; RabbitMQ is `localhost:5672` (management `http://localhost:15672`); SeaweedFS API is `http://localhost:8333`.
+The root `Dockerfile` builds the Spring Boot application with Java 27 and runs it as a non-root user. `frontend/Dockerfile` builds with Node.js 22 and serves the Vite bundle through Nginx. Normal Compose includes MySQL, RabbitMQ, SeaweedFS, backend, and frontend; the default frontend URL is `http://localhost:3003`, backend `http://localhost:8081`, MySQL `localhost:3307`, RabbitMQ `localhost:5672` (management `http://localhost:15672`), and SeaweedFS `http://localhost:8333`. To start the local stack, copy `.env.example` to `.env`, replace placeholders privately, then run `docker compose --env-file .env up --build -d`. Verify with `docker compose --env-file .env ps` and `http://localhost:8081/actuator/health`. Stop with `docker compose --env-file .env down`; omit `--volumes` to retain data.
 
-The local workflow is to copy `.env.example` to `.env`, replace its placeholders, then run `docker compose --env-file .env up --build -d`. Check startup with `docker compose --env-file .env ps` and verify backend health at `http://localhost:8081/actuator/health`. Stop without deleting persistent data with `docker compose --env-file .env down`; do not use `--volumes` unless data removal is intended.
-
-GitHub Actions is the only CI/CD platform. `.github/workflows/ci.yml` uses GitHub-hosted Ubuntu runners and current supported action majors (`actions/checkout@v7`, `actions/setup-java@v6`, `actions/setup-node@v7`, and `actions/upload-artifact@v6`). It uses `aquasecurity/trivy-action@v0.36.0` and `gitleaks/gitleaks-action@v3`. It sets up Temurin Java 27 and Node.js 22.
+GitHub Actions is the only CI/CD platform. `ci.yml` is the event orchestrator for feature/main pushes, pull requests targeting `main`, and manual workflow dispatch. Reusable workflows keep the backend, isolated browser tests, version check, and SonarCloud analysis in separate files without defining competing push/PR triggers. A feature push with an open same-repository PR to `main` skips duplicate heavy CI; the PR event runs the full checks. Concurrency is separated by event type and branch so push and PR runs cannot cancel one another. Separate workflows validate conventional commit messages and PR titles.
 
 ### Workflow responsibilities
 
-- **Quality:** installs the frontend lockfile with `npm ci`, runs `npm test -- --maxWorkers=1`, and runs `npm run build` (which includes the strict TypeScript build). It runs `./mvnw --batch-mode --no-transfer-progress clean verify` for backend compilation, tests, integration tests, and JaCoCo, then runs the configured PIT service-layer mutation test.
-- **Docker and browser:** validates `docker-compose.yml` with `.env.example` and `docker-compose.e2e.yml`, builds the isolated E2E backend/frontend images, installs Chromium, type-checks Playwright, and runs the isolated Docker-backed suite three times sequentially. Playwright retries stay disabled. If E2E startup/readiness or a Playwright run fails, the workflow captures logs only from the `document-generation-e2e` Compose project and uploads them with the per-run Playwright reports/results. Surefire, JaCoCo, and PIT reports are also uploaded after failures. Cleanup stops only the `document-generation-e2e` Compose project and does not remove volumes.
-- **Security:** Trivy scans Maven and npm dependency manifests for HIGH and CRITICAL vulnerabilities and fails the job on findings. Gitleaks scans Git history for secrets with comments, summaries, and SARIF artifacts disabled; detected secret values are redacted by the scanner. The job does not require application or Render credentials.
+- `backend-ci.yml`: Temurin Java 27, executable Maven Wrapper, `./mvnw --batch-mode --no-transfer-progress clean verify` (compile, backend tests and JaCoCo verification), then PIT mutation testing. It publishes Surefire, JaCoCo and PIT reports and supplies compiled classes plus JaCoCo XML to SonarCloud.
+- `ci.yml` frontend job: Node.js 22, `npm ci`, `npm test -- --maxWorkers=1`, `npm run build` (including strict TypeScript compilation), and normal Docker Compose validation.
+- `e2e-ci.yml`: validates and builds the isolated `docker-compose.e2e.yml` stack, installs Chromium dependencies, type-checks Playwright, and runs three complete sequential suites with `retries: 0`. It uploads reports/traces and scoped Compose diagnostics on failure. It only operates on project `document-generation-e2e`; cleanup runs `down --remove-orphans` without `--volumes`, so it does not remove named volumes or unrelated containers.
+- `project-version-check.yml`: checks Spring Boot 4.2.1, Java 27, Node.js 22, Docker runtime declarations, and documentation. Maven project version `0.0.1-SNAPSHOT` and frontend package version `1.0.0` are intentionally separate version tracks and are validated independently.
+- `commit-message-check.yml` and `pr-title-check.yml`: enforce Conventional Commit-style commit subjects and PR titles. Standard merge commits and synthetic merge-group commits are handled safely.
+- `ci.yml` security job: Trivy fails on HIGH/CRITICAL dependency vulnerabilities; Gitleaks scans repository history. No application secrets are needed for these checks.
+- `sonarcloud-analysis.yml`: uses the Maven SonarScanner with compiled backend classes and `target/site/jacoco/jacoco.xml`, and analyzes backend Java plus frontend TypeScript sources. The repo currently has no frontend LCOV report, so frontend coverage is not imported. The scanner waits for SonarCloud’s quality gate and fails if it is not green. A project must first be created/imported in SonarCloud and configured; no hosted analysis has yet verified this integration. SonarSource recommends its Maven/Gradle scanner for those build systems, and SonarQube Cloud can fail CI on a failed quality gate ([Maven scanner guidance](https://github.com/SonarSource/sonarqube-scan-action), [SonarCloud GitHub integration](https://docs.sonarsource.com/sonarqube-cloud/discovering-sonarcloud/integration-with-devops-platforms/github)).
 
-Pushes to feature branches, pushes to `main`, and pull requests targeting `main` trigger the workflow. If a feature branch already has an open pull request to `main`, the branch-push event skips the expensive jobs so the pull-request event runs them once. Concurrency groups include the event type, so a push run cannot cancel the PR run for the same branch; superseded runs are canceled within the same event type and branch. The PR check names shown by the workflow are **Backend, frontend, and isolated Playwright quality gates** (job ID `quality`) and **Dependency and secret scanning** (job ID `security`). If branch protection is configured, require these checks; the former `verify` job ID was replaced. This workflow does not inspect or change remote branch-protection settings. There is no requirement for database, RabbitMQ, or storage credentials in CI; backend tests use H2/mocks and browser E2E uses isolated test-only Compose configuration. The workflow files remain the source of truth; run status must be checked in GitHub Actions. The existing project baseline reported a green workflow with three consecutive Playwright runs, but this expanded workflow revision has not yet been verified by a hosted run.
+If GitHub branch protection is configured, the required check names from the caller workflow are **Frontend tests and build**, **Backend compilation, tests, JaCoCo, and PIT**, **Isolated Playwright end-to-end suite**, **Project version consistency**, **Dependency and secret scanning**, and **SonarCloud analysis and quality gate**. Commit/title checks appear as their own workflow checks. These names are documented for administrators; this change does not inspect or alter remote branch-protection settings.
+
+### SonarCloud setup
+
+Create/import this repository in SonarCloud and configure a project key and organization. Add the following GitHub settings by name; do not place values in the repository:
+
+| Setting | Name | Purpose |
+| --- | --- | --- |
+| Actions secret | `SONAR_TOKEN` | Token for the SonarCloud project |
+| Actions variable | `SONAR_ORGANIZATION` | SonarCloud organization key |
+| Actions variable | `SONAR_PROJECT_KEY` | Imported SonarCloud project key |
+
+If these settings are absent, the Sonar workflow fails with a clear setup error instead of reporting a successful scan. No SonarCloud analysis or quality gate is claimed as operational until a hosted run completes and the gate passes.
 
 ### Manual Render deployment
 
-Render deployment is manual and is not started by pushes or pull requests. On the `main` branch, use **Actions → CI → Run workflow**, keep `deploy_render` false for CI-only verification, or explicitly select it to request deployment after the quality and security jobs pass. The job runs only for a manual dispatch on `main` and uses the `render-production` GitHub Environment. It calls the documented Render API to request a deployment for the workflow’s exact commit SHA, polls that specific deployment until Render reports it `live` with the same commit SHA, and then checks the service URL. A successful HTTP check alone is not treated as deployment completion. No deployment was performed as part of this change. Configure an approval reviewer on the GitHub Environment if the repository requires an additional deployment approval. See Render’s [create deploy](https://api-docs.render.com/reference/create-deploy) and [retrieve deploy](https://api-docs.render.com/reference/retrieve-deploy) API references.
+Render deployment remains manual-only. On `main`, choose **Actions → CI → Run workflow** and explicitly set `deploy_render` to true. Deployment is gated on frontend, backend, E2E, version, security, and SonarCloud jobs passing. For each service the workflow requests a deployment for the exact workflow SHA, polls that deployment’s Render API status and commit id until it is live, then checks the service URL. An existing HTTP 200 alone is not treated as evidence that the requested deployment completed. No deployment was performed as part of this change.
 
-Configure values by name only; do not put them in the repository:
+Configure these values in GitHub’s `render-production` environment:
 
-| GitHub setting | Name | Purpose |
+| Setting | Name | Purpose |
 | --- | --- | --- |
-| Environment secret (`render-production`) | `RENDER_API_KEY` | Render API key with access to trigger and read deploys for the two existing services |
-| Environment variable (`render-production`) | `RENDER_BACKEND_SERVICE_ID` | Existing Render backend service ID |
-| Environment variable (`render-production`) | `RENDER_FRONTEND_SERVICE_ID` | Existing Render frontend service ID |
-| Environment variable (`render-production`) | `RENDER_BACKEND_HEALTH_URL` | Full backend `/actuator/health` URL |
-| Environment variable (`render-production`) | `RENDER_FRONTEND_URL` | Full frontend URL checked for HTTP 200 after the target deploy is live |
+| Environment secret | `RENDER_API_KEY` | Trigger and read deploys for the existing Render services |
+| Environment variable | `RENDER_BACKEND_SERVICE_ID` | Existing backend service ID |
+| Environment variable | `RENDER_FRONTEND_SERVICE_ID` | Existing frontend service ID |
+| Environment variable | `RENDER_BACKEND_HEALTH_URL` | Backend `/actuator/health` URL |
+| Environment variable | `RENDER_FRONTEND_URL` | Frontend URL checked after the requested deploy is live |
 
-No database, RabbitMQ, SeaweedFS, application login, or JWT value is copied into the workflow. Existing Render environment settings and data services are left to the deployed services. The workflow triggers deploys through the Render API; it does not alter Render service configuration or credentials.
-The repository is currently under a personal GitHub account, so Gitleaks does not need a license secret. If the repository is moved to a GitHub organization, Gitleaks requires the free `GITLEAKS_LICENSE` secret.
+Rollback by redeploying the previous known-good deployment for each service in the Render dashboard, then verify both URLs. Do not delete/recreate database or storage services as part of rollback. Jenkins is not used or planned. The repository’s current personal-account Gitleaks setup needs no license secret; if moved to an organization, configure the free `GITLEAKS_LICENSE` secret as required by Gitleaks.
 
 ### Running checks locally
 
@@ -431,11 +444,11 @@ try {
   1..3 | ForEach-Object { npm run test:e2e; if ($LASTEXITCODE -ne 0) { throw "Playwright run failed" } }
 } finally {
   Set-Location ..
-  docker compose -p document-generation-e2e -f docker-compose.e2e.yml down --remove-orphans
+  docker compose --env-file .env.example -p document-generation-e2e -f docker-compose.e2e.yml down --remove-orphans
 }
 ```
 
-The workflow’s three-run E2E loop is authoritative for CI because it stores separate reports for each run. Locally validate Compose files with `docker compose --env-file .env.example -f docker-compose.yml config --quiet` and `docker compose -f docker-compose.e2e.yml config --quiet`.
+The workflow’s three-run E2E loop is authoritative for CI because it stores separate reports for each run. Locally validate Compose files with `docker compose --env-file .env.example -f docker-compose.yml config --quiet` and `docker compose --env-file .env.example -f docker-compose.e2e.yml config --quiet`. The E2E commands explicitly use `.env.example` and do not depend on or import the local `.env` file.
 
 ## Known limitations and pending work
 

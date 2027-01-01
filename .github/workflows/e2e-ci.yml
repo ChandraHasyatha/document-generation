@@ -1,0 +1,88 @@
+name: Playwright E2E CI (reusable)
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  playwright:
+    name: Isolated Chromium E2E, three consecutive runs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Validate isolated E2E Compose configuration
+        run: docker compose --env-file .env.example -f docker-compose.e2e.yml config --quiet
+
+      - name: Build isolated E2E backend and frontend images
+        run: docker compose --env-file .env.example -p document-generation-e2e -f docker-compose.e2e.yml build backend frontend
+
+      - name: Install Chromium and required system dependencies
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Type-check Playwright tests
+        working-directory: frontend
+        run: npm run test:e2e:typecheck
+
+      - name: Start and wait for the isolated E2E stack
+        id: e2e-stack
+        run: docker compose --env-file .env.example -p document-generation-e2e -f docker-compose.e2e.yml up --detach --wait
+
+      - name: Run Playwright suite three consecutive times without retries
+        working-directory: frontend
+        env:
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3004
+          E2E_USERNAME: e2e-user
+          E2E_PASSWORD: e2e-password-change-me
+        run: |
+          for run in 1 2 3; do
+            echo "Playwright run ${run} of 3"
+            PW_OUTPUT_DIR="test-results/run-${run}" PW_HTML_REPORT_DIR="playwright-report/run-${run}" npm run test:e2e || exit $?
+          done
+
+      - name: Capture only the isolated Compose stack diagnostics on failure
+        if: failure() && steps.e2e-stack.outcome != 'skipped'
+        run: |
+          docker compose --env-file .env.example -p document-generation-e2e -f docker-compose.e2e.yml ps --all > e2e-compose-failure-diagnostics.txt 2>&1 || true
+          docker compose --env-file .env.example -p document-generation-e2e -f docker-compose.e2e.yml logs --no-color --timestamps >> e2e-compose-failure-diagnostics.txt 2>&1 || true
+
+      - name: Upload isolated E2E failure diagnostics
+        if: failure() && steps.e2e-stack.outcome != 'skipped'
+        uses: actions/upload-artifact@v6
+        with:
+          name: e2e-compose-failure-diagnostics
+          path: e2e-compose-failure-diagnostics.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload Playwright HTML reports, traces, and results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: playwright-e2e-reports
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Stop only the isolated E2E Compose project
+        if: always() && steps.e2e-stack.outcome != 'skipped'
+        run: docker compose --env-file .env.example -p document-generation-e2e -f docker-compose.e2e.yml down --remove-orphans

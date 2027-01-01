@@ -1,0 +1,36 @@
+name: Pull request title convention
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, ready_for_review, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check-title:
+    name: Conventional pull request title
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Validate title format
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          python - <<'PY'
+          import os, re, sys
+          title = os.environ.get("PR_TITLE", "")
+          pattern = re.compile(r"^(feat|fix|build|chore|ci|docs|perf|refactor|revert|style|test)(\([a-zA-Z0-9._/-]+\))?(!)?: .+$")
+          if not pattern.fullmatch(title):
+              print("::error::Use a conventional title such as 'feat(frontend): add template preview' or 'fix: handle worker claim failure'.")
+              sys.exit(1)
+          print("Pull request title follows the conventional format.")
+          PY
