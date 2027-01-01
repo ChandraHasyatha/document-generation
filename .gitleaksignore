@@ -1,0 +1,5 @@
+# Exact historical fingerprints for deterministic synthetic JWT test/example values.
+# Current files use documented test-only or replace-me values; real credentials are not allowlisted.
+0a181573ddc30a67f7a3f37726619520eaf4c6b9:src/test/resources/application.properties:generic-api-key:4
+3c0088e5914b86e353ecdb4ca3660917f77c8b94:docker-compose.e2e.yml:generic-api-key:74
+f0938ababc6043ecfcb83eb1fddb1db64e35bbef:.env.example:generic-api-key:29
