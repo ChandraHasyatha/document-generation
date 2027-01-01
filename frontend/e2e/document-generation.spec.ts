@@ -166,7 +166,7 @@ test('history pagination exposes the next page for more than ten filtered docume
   const token = await signIn(page);
   const api = await createTemplateAndDocumentsWithApi(token, templateName, 11);
   try {
-    await page.getByRole('link', { name: 'Document history', exact: true }).click();
+    await page.getByRole('link', { name: 'Document History', exact: true }).click();
     await page.getByRole('textbox', { name: 'Template', exact: true }).click();
     await page.getByRole('option', { name: templateName, exact: true }).click();
     await expect(page.locator('tbody tr')).toHaveCount(10);
