@@ -64,7 +64,15 @@ jobs:
 
       - name: Run frontend tests
         working-directory: frontend
-        run: npm test -- --maxWorkers=1
+        run: npm run test:coverage
+
+      - name: Upload frontend LCOV report for SonarCloud
+        uses: actions/upload-artifact@v6
+        with:
+          name: frontend-sonar-coverage
+          path: frontend/coverage/lcov.info
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Type-check frontend and build production assets
         working-directory: frontend
@@ -142,8 +150,8 @@ jobs:
 
   sonarcloud:
     name: SonarCloud analysis and quality gate
-    needs: [branch-policy, backend]
-    if: needs.branch-policy.outputs.run-heavy == 'true' && needs.backend.result == 'success'
+    needs: [branch-policy, frontend, backend]
+    if: needs.branch-policy.outputs.run-heavy == 'true' && needs.backend.result == 'success' && needs.frontend.result == 'success'
     uses: ./.github/workflows/sonarcloud-analysis.yml
     permissions:
       contents: read

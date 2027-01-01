@@ -18,6 +18,11 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Ensure main reference is available for branch comparison
+        run: git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
 
       - name: Require SonarCloud project configuration
         env:
@@ -59,12 +64,21 @@ jobs:
           name: backend-sonar-inputs
           path: target/
 
+      - name: Download frontend LCOV report from the frontend job
+        uses: actions/download-artifact@v6
+        with:
+          name: frontend-sonar-coverage
+          path: frontend/coverage/
+
       - name: Confirm backend analysis inputs exist
         run: |
           test -d target/classes
           test -d target/test-classes
           test -s target/site/jacoco/jacoco.xml
           grep -q '<counter type="LINE"' target/site/jacoco/jacoco.xml
+          test -s frontend/coverage/lcov.info
+          grep -q '^SF:' frontend/coverage/lcov.info
+          grep -q '^DA:' frontend/coverage/lcov.info
 
       - name: Make Maven Wrapper executable
         run: chmod +x ./mvnw
@@ -88,4 +102,5 @@ jobs:
           -Dsonar.java.binaries="$GITHUB_WORKSPACE/target/classes"
           -Dsonar.java.test.binaries="$GITHUB_WORKSPACE/target/test-classes"
           -Dsonar.coverage.jacoco.xmlReportPaths="$GITHUB_WORKSPACE/target/site/jacoco/jacoco.xml"
+          -Dsonar.javascript.lcov.reportPaths="$GITHUB_WORKSPACE/frontend/coverage/lcov.info"
           -Dsonar.qualitygate.wait=true
