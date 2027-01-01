@@ -47,7 +47,7 @@ Businesses often prepare invoices, certificates, and similar documents by hand o
 | Messaging and storage | RabbitMQ, SeaweedFS S3 API, local filesystem profile | Async worker and SeaweedFS upload/read/delete verified locally |
 | Security | Spring Security OAuth2 Resource Server, signed JWT | JWT login and validation implemented for `/api/**`; only `/api/auth/login` and `/actuator/health` are public |
 | Frontend | React, TypeScript, Vite, Mantine, React Router, TanStack Query, Axios | 20 Vitest tests passed and production build passed in the latest recorded frontend run |
-| Delivery | Docker Compose, Dockerfiles, GitHub Actions | Local full-stack Compose setup and CI workflow configuration are present; no hosted workflow success is claimed; Render deployment remains pending |
+| Delivery | Docker Compose, Dockerfiles, GitHub Actions, Render API | Local full-stack Compose setup and a manual, gated Render deployment path are configured; this workflow revision has not yet been verified on GitHub Actions, and Render deployment has not started |
 
 ## Architecture overview
 
@@ -308,9 +308,9 @@ npm run test:e2e
 
 The suite has `retries: 0` and one worker. It uses Playwright's locator and assertion polling for worker completion and has no fixed sleeps. To meet the capstone repeatability check locally, run `npm run test:e2e` three times in sequence. To stop only this E2E stack while retaining its named data volumes, return to the project root and run `docker compose -p document-generation-e2e -f docker-compose.e2e.yml down --remove-orphans` (do not add `--volumes` if the data should be retained). `PLAYWRIGHT_BASE_URL` can override the default test URL.
 
-GitHub Actions builds this isolated E2E Compose stack on the runner, installs Chromium, type-checks the E2E TypeScript, and runs the suite three times sequentially with retries disabled. Any failed run fails the workflow. Playwright HTML reports and per-run test results are uploaded as the `playwright-e2e-reports` artifact. A hosted run has not been verified by this local change.
+GitHub Actions builds this isolated E2E Compose stack on the runner, installs Chromium, type-checks the E2E TypeScript, and runs the suite three times sequentially with retries disabled. Any failed run fails the workflow. Playwright HTML reports and per-run test results are uploaded as the `playwright-e2e-reports` artifact. The current project baseline has reported three consecutive successful hosted E2E runs; the expanded workflow revision described below still needs its own hosted run.
 
-Latest final verification on Java 27.0.1.1: `./mvnw.cmd clean verify` completed with **BUILD SUCCESS** (175 tests, 0 failures, 0 errors, 3 skipped). The first attempt hit a JVM native-memory allocation failure during test compilation; bounding Maven heap and compiler concurrency resolved it without code changes. Frontend `npm test` initially hit Vitest worker `ERR_IPC_CHANNEL_CLOSED`; `npm test -- --maxWorkers=1` passed **20 tests across 7 files**. `npm run build` succeeded; Vite emitted a non-blocking large JavaScript chunk advisory. Normal tests do not require a running RabbitMQ or SeaweedFS service; live storage and performance tests are opt-in.
+Latest final verification on Java 27.0.1.1: `./mvnw.cmd clean verify` completed with **BUILD SUCCESS** (176 tests, 0 failures, 0 errors, 3 skipped). The first attempt hit a JVM native-memory allocation failure during test compilation; bounding Maven heap and compiler concurrency resolved it without code changes. Frontend `npm test` initially hit Vitest worker `ERR_IPC_CHANNEL_CLOSED`; `npm test -- --maxWorkers=1` passed **20 tests across 7 files**. `npm run build` succeeded; Vite emitted a non-blocking large JavaScript chunk advisory. Normal tests do not require a running RabbitMQ or SeaweedFS service; live storage and performance tests are opt-in.
 
 ### Code coverage
 
@@ -374,13 +374,68 @@ The invoice preset expects `company`, `invoiceNumber`, `invoiceDate`, `customer`
 
 The certificate preset includes organization, recipient, achievement/course, description, issue date, certificate ID, and an authorized signer/signature area. Both presets use Mustache placeholders and repeating sections supported by the existing renderer and generate PDFs through the existing Flying Saucer/OpenPDF adapter.
 
-## Docker and GitHub Actions CI
+## Docker and GitHub Actions CI/CD
 
 The root `Dockerfile` builds the Java 27 Spring Boot JAR with Maven Wrapper and runs it as a non-root user. `frontend/Dockerfile` builds the Vite app with Node.js 22 and serves it with Nginx, which provides SPA fallback and proxies `/api/` to the backend. `docker-compose.yml` runs these apps with MySQL 8, RabbitMQ, and SeaweedFS. Health checks and service dependencies gate startup; MySQL, RabbitMQ, and SeaweedFS use named persistent volumes. Frontend default URL is `http://localhost:3003`; backend is `http://localhost:8081`; MySQL is `localhost:3307`; RabbitMQ is `localhost:5672` (management `http://localhost:15672`); SeaweedFS API is `http://localhost:8333`.
 
 The local workflow is to copy `.env.example` to `.env`, replace its placeholders, then run `docker compose --env-file .env up --build -d`. Check startup with `docker compose --env-file .env ps` and verify backend health at `http://localhost:8081/actuator/health`. Stop without deleting persistent data with `docker compose --env-file .env down`; do not use `--volumes` unless data removal is intended.
 
-`.github/workflows/ci.yml` configures GitHub Actions on pushes to `main` and pull requests targeting `main`. It sets up Temurin Java 27 and Node.js 22, runs frontend `npm ci`, `npm test`, and `npm run build`, runs `./mvnw clean verify`, runs PIT mutation testing, and uploads Surefire, JaCoCo, and PIT report artifacts. GitHub Actions remains the configured CI workflow; a hosted workflow success has not been verified. No Jenkins setup is planned.
+GitHub Actions is the only CI/CD platform. `.github/workflows/ci.yml` uses GitHub-hosted Ubuntu runners and current supported action majors (`actions/checkout@v7`, `actions/setup-java@v6`, `actions/setup-node@v7`, and `actions/upload-artifact@v6`). It uses `aquasecurity/trivy-action@v0.36.0` and `gitleaks/gitleaks-action@v3`. It sets up Temurin Java 27 and Node.js 22.
+
+### Workflow responsibilities
+
+- **Quality:** installs the frontend lockfile with `npm ci`, runs `npm test -- --maxWorkers=1`, and runs `npm run build` (which includes the strict TypeScript build). It runs `./mvnw --batch-mode --no-transfer-progress clean verify` for backend compilation, tests, integration tests, and JaCoCo, then runs the configured PIT service-layer mutation test.
+- **Docker and browser:** validates `docker-compose.yml` with `.env.example` and `docker-compose.e2e.yml`, builds the isolated E2E backend/frontend images, installs Chromium, type-checks Playwright, and runs the isolated Docker-backed suite three times sequentially. Playwright retries stay disabled. If E2E startup/readiness or a Playwright run fails, the workflow captures logs only from the `document-generation-e2e` Compose project and uploads them with the per-run Playwright reports/results. Surefire, JaCoCo, and PIT reports are also uploaded after failures. Cleanup stops only the `document-generation-e2e` Compose project and does not remove volumes.
+- **Security:** Trivy scans Maven and npm dependency manifests for HIGH and CRITICAL vulnerabilities and fails the job on findings. Gitleaks scans Git history for secrets with comments, summaries, and SARIF artifacts disabled; detected secret values are redacted by the scanner. The job does not require application or Render credentials.
+
+Pushes to feature branches, pushes to `main`, and pull requests targeting `main` trigger the workflow. If a feature branch already has an open pull request to `main`, the branch-push event skips the expensive jobs so the pull-request event runs them once. Concurrency groups include the event type, so a push run cannot cancel the PR run for the same branch; superseded runs are canceled within the same event type and branch. The PR check names shown by the workflow are **Backend, frontend, and isolated Playwright quality gates** (job ID `quality`) and **Dependency and secret scanning** (job ID `security`). If branch protection is configured, require these checks; the former `verify` job ID was replaced. This workflow does not inspect or change remote branch-protection settings. There is no requirement for database, RabbitMQ, or storage credentials in CI; backend tests use H2/mocks and browser E2E uses isolated test-only Compose configuration. The workflow files remain the source of truth; run status must be checked in GitHub Actions. The existing project baseline reported a green workflow with three consecutive Playwright runs, but this expanded workflow revision has not yet been verified by a hosted run.
+
+### Manual Render deployment
+
+Render deployment is manual and is not started by pushes or pull requests. On the `main` branch, use **Actions → CI → Run workflow**, keep `deploy_render` false for CI-only verification, or explicitly select it to request deployment after the quality and security jobs pass. The job runs only for a manual dispatch on `main` and uses the `render-production` GitHub Environment. It calls the documented Render API to request a deployment for the workflow’s exact commit SHA, polls that specific deployment until Render reports it `live` with the same commit SHA, and then checks the service URL. A successful HTTP check alone is not treated as deployment completion. No deployment was performed as part of this change. Configure an approval reviewer on the GitHub Environment if the repository requires an additional deployment approval. See Render’s [create deploy](https://api-docs.render.com/reference/create-deploy) and [retrieve deploy](https://api-docs.render.com/reference/retrieve-deploy) API references.
+
+Configure values by name only; do not put them in the repository:
+
+| GitHub setting | Name | Purpose |
+| --- | --- | --- |
+| Environment secret (`render-production`) | `RENDER_API_KEY` | Render API key with access to trigger and read deploys for the two existing services |
+| Environment variable (`render-production`) | `RENDER_BACKEND_SERVICE_ID` | Existing Render backend service ID |
+| Environment variable (`render-production`) | `RENDER_FRONTEND_SERVICE_ID` | Existing Render frontend service ID |
+| Environment variable (`render-production`) | `RENDER_BACKEND_HEALTH_URL` | Full backend `/actuator/health` URL |
+| Environment variable (`render-production`) | `RENDER_FRONTEND_URL` | Full frontend URL checked for HTTP 200 after the target deploy is live |
+
+No database, RabbitMQ, SeaweedFS, application login, or JWT value is copied into the workflow. Existing Render environment settings and data services are left to the deployed services. The workflow triggers deploys through the Render API; it does not alter Render service configuration or credentials.
+The repository is currently under a personal GitHub account, so Gitleaks does not need a license secret. If the repository is moved to a GitHub organization, Gitleaks requires the free `GITLEAKS_LICENSE` secret.
+
+### Running checks locally
+
+```powershell
+# Backend tests and JaCoCo
+.\mvnw.cmd clean verify
+
+# PIT mutation testing
+.\mvnw.cmd -Dpit=true org.pitest:pitest-maven:mutationCoverage
+
+# Frontend tests and production build
+Set-Location frontend
+npm ci
+npm test -- --maxWorkers=1
+npm run build
+npm run test:e2e:typecheck
+
+# Start the separate E2E stack, then run Playwright three times sequentially
+Set-Location ..
+docker compose -p document-generation-e2e -f docker-compose.e2e.yml up --build --detach --wait
+Set-Location frontend
+try {
+  1..3 | ForEach-Object { npm run test:e2e; if ($LASTEXITCODE -ne 0) { throw "Playwright run failed" } }
+} finally {
+  Set-Location ..
+  docker compose -p document-generation-e2e -f docker-compose.e2e.yml down --remove-orphans
+}
+```
+
+The workflow’s three-run E2E loop is authoritative for CI because it stores separate reports for each run. Locally validate Compose files with `docker compose --env-file .env.example -f docker-compose.yml config --quiet` and `docker compose -f docker-compose.e2e.yml config --quiet`.
 
 ## Known limitations and pending work
 
@@ -389,12 +444,12 @@ The local workflow is to copy `.env.example` to `.env`, replace its placeholders
 - Retry and dead-letter routing are configured, but an operator-facing dead-letter inspection/replay workflow is not implemented. Live RabbitMQ broker integration is not part of the normal automated suite.
 - When a PDF object is missing from storage, the API returns `404`, but the document can remain `READY`; automatic repair/reconciliation is not implemented.
 - Schema scripts under `src/main/resources/db/manual/` are manual, and Hibernate currently uses `ddl-auto=update`. A managed production migration process remains pending.
-- Frontend unit/component tests use Vitest; browser E2E tests use Playwright and require Docker to start the isolated stack. The Playwright suite has not yet been run three consecutive times in this environment.
-- The GitHub Actions workflow is configured locally, but a successful hosted GitHub Actions run has not been verified. Render is the planned deployment platform; deployment has not started and is not complete.
+- Frontend unit/component tests use Vitest; browser E2E tests use Playwright and require Docker to start the isolated stack. The expanded workflow revision has not yet completed a hosted verification run.
+- Render deployment is configured as a manual workflow-dispatch path for `main`; it has not started and is not complete. The Render services, database, message broker, storage, credentials, and environment settings were not modified.
 
 ## Deployment plan
 
-**Planned platform: Render.** Deployment has not started and is not complete. Render service configuration, external database/message/storage provisioning, environment secrets, health checks, and rollback procedures remain pending. No AWS deployment is planned.
+**Planned platform: Render.** The workflow can request deployment to the existing services only through a manual `workflow_dispatch` on `main` after all required CI jobs pass. Deployment has not started and is not complete. Before use, configure the named GitHub Environment secret and variables above and confirm the existing services’ external dependency settings. The workflow waits for each exact requested commit to report `live` through the Render API, then checks the backend health endpoint or frontend URL. To roll back, use the Render dashboard to redeploy the previous known-good deploy for each service, then verify the backend health endpoint and frontend URL. Do not delete or recreate the database or storage services during rollback. No AWS deployment is planned.
 ## Progress checklist
 
 - [x] Spring Boot Maven project initialized.
@@ -431,7 +486,7 @@ The local workflow is to copy `.env.example` to `.env`, replace its placeholders
 - [ ] Live RabbitMQ integration verification.
 - [x] JWT login/token API and JWT protection for API routes, with `/api/auth/login` and `/actuator/health` public.
 - [x] Backend and frontend Dockerfiles plus full-stack Docker Compose services and health checks.
-- [x] GitHub Actions workflow configuration for frontend tests/build, backend verify, PIT, and report artifacts; hosted run not verified.
+- [x] GitHub Actions pipeline configuration for feature/main pushes and PRs: frontend/backend quality gates, JaCoCo/PIT, three sequential isolated Playwright runs, Compose/image validation, Trivy/Gitleaks scans, and report artifacts; the expanded workflow revision still needs a hosted run.
 - [ ] Render deployment and verification (not started).
 - [x] GitHub repository initialized and project commits pushed.
 
