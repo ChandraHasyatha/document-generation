@@ -37,7 +37,7 @@ async function createTemplateInUi(page: Page, name: string): Promise<void> {
 
 async function generateThroughUi(page: Page, templateName: string, number: string, customer: string): Promise<string> {
   await page.getByRole('link', { name: 'Generate document' }).click();
-  await page.getByRole('combobox', { name: 'Template' }).click();
+  await page.getByRole('textbox', { name: 'Template', exact: true }).click();
   await page.getByRole('option', { name: new RegExp(`^${templateName} · INVOICE$`) }).click();
   await page.getByLabel('Document data').fill(JSON.stringify({ number, customer }));
   await page.getByRole('button', { name: 'Queue PDF generation' }).click();
@@ -126,15 +126,15 @@ test('filters history by template, READY status and inclusive date range, then c
   await expect(page.getByText('READY', { exact: true }).first()).toBeVisible({ timeout: 75_000 });
 
   await page.getByRole('link', { name: 'Back to history' }).click();
-  await page.getByRole('combobox', { name: 'Template' }).click();
+  await page.getByRole('textbox', { name: 'Template', exact: true }).click();
   await page.getByRole('option', { name: templateName, exact: true }).click();
-  await page.getByRole('combobox', { name: 'Status' }).click();
+  await page.getByRole('textbox', { name: 'Status', exact: true }).click();
   await page.getByRole('option', { name: 'FAILED', exact: true }).click();
   await page.getByLabel('From Date').fill(createdDate);
   await page.getByLabel('To Date').fill(createdDate);
   await expect(page.getByText('No documents found')).toBeVisible();
 
-  await page.getByRole('combobox', { name: 'Status' }).click();
+  await page.getByRole('textbox', { name: 'Status', exact: true }).click();
   await page.getByRole('option', { name: 'READY', exact: true }).click();
   await expect(page.getByText(`#${documentId}`, { exact: true })).toBeVisible();
   await expect(page.getByText(templateName, { exact: true })).toBeVisible();
@@ -167,7 +167,7 @@ test('history pagination exposes the next page for more than ten filtered docume
   const api = await createTemplateAndDocumentsWithApi(token, templateName, 11);
   try {
     await page.getByRole('link', { name: 'Document history', exact: true }).click();
-    await page.getByRole('combobox', { name: 'Template' }).click();
+    await page.getByRole('textbox', { name: 'Template', exact: true }).click();
     await page.getByRole('option', { name: templateName, exact: true }).click();
     await expect(page.locator('tbody tr')).toHaveCount(10);
     await expect(page.getByText('11 documents', { exact: true })).toBeVisible();
